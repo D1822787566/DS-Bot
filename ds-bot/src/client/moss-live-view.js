@@ -245,7 +245,13 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'mos
         [['moss-live', 'Chat'], ['moss-live-floating', 'Floating'], ['moss-live-immersive', 'Immersive']].map(([value, label]) =>
           h('button', { key: value, type: 'button', className: 'bt-soft', 'aria-pressed': displayMode === value, onClick: () => setMode(value) }, t(label))),
       ),
-      h('p', { className: 'bt-note' }, t('Background tasks are not available in this call')),
+      h('p', { className: 'bt-note' }, t('Tasks continue in DS Bot and their status appears here.')),
+      (snapshot.tasks ?? []).length ? h('div', { className: 'bt-moss-live-tasks', 'aria-label': t('Task status'), role: 'status' },
+        snapshot.tasks.map(task => h('div', { className: 'bt-moss-live-task', key: task.delegationId },
+          h('strong', null, t('Task')), ': ', task.text || task.status, task.status === 'waiting_human' ? ` · ${t('Approve or answer in DS Bot')}` : '',
+          Array.isArray(task.deliverables) && task.deliverables.length ? h('div', { className: 'bt-moss-live-deliverables' },
+            task.deliverables.map((file, index) => h('div', { key: file.fileRef ?? index }, `${t('Presented')}: ${file.name || t('File')}`))) : null)))
+        : null,
       view.transcriptVisible ? h('div', { ref: transcript, className: 'bt-list', 'aria-label': t('Call transcript'), role: 'log', 'aria-live': 'polite' },
         (snapshot.transcripts ?? []).filter(row => ['user', 'assistant'].includes(row.role) && typeof row.text === 'string' && row.text).map((row, index) =>
           h('div', { className: 'bt-moss-live-line', key: row.id ?? index },

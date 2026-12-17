@@ -86,6 +86,18 @@ test('screen control is readiness-gated and scoped, and host configuration does 
   await h.runtime.disconnect()
 })
 
+test('host task updates are projected into the realtime task snapshot without becoming MOSS transcript text', async () => {
+  const h = setup()
+  const socket = await ready(h)
+  socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ kind: 'task-update', task: {
+    delegationId: 'd1', status: 'completed', text: 'Result is ready.', sequence: 2, deliverables: [{ fileRef: 'f1', name: 'report.md', mime: 'text/markdown', size: 12 }],
+  } }) }))
+  assert.deepEqual(h.runtime.snapshot().tasks, [{ delegationId: 'd1', status: 'completed', text: 'Result is ready.', sequence: 2, deliverables: [{ fileRef: 'f1', name: 'report.md', mime: 'text/markdown', size: 12 }] }])
+  assert.equal(h.runtime.snapshot().transcripts.length, 0)
+  assert.equal(h.controls.at(-1).kind, 'task-update')
+  await h.runtime.disconnect()
+})
+
 test('microphone forwarding requires explicit enable and is off again on reconnect', async () => {
   const h = setup()
   const socket = await ready(h)

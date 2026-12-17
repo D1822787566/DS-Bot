@@ -13,9 +13,10 @@ export function createMossLiveRuntime({ config, openSocket, createPlayer = creat
   let openingController = null
   let generation = 0
   let microphoneEnabled = false
+  const tasks = new Map()
   let ending = null
 
-  const snapshot = () => ({ ...session.snapshot(), microphoneEnabled })
+  const snapshot = () => ({ ...session.snapshot(), microphoneEnabled, tasks: [...tasks.values()].map(task => ({ ...task })) })
   const owns = lease => current === lease && lease.generation === generation
   const notify = () => onState(snapshot())
 
@@ -84,6 +85,7 @@ export function createMossLiveRuntime({ config, openSocket, createPlayer = creat
       if (own !== generation) { socket.close(); return }
       if (socket.readyState !== 1) throw new Error('transport_not_open')
       socket.binaryType = 'arraybuffer'
+      if (!resume) tasks.clear()
       const opened = session.open({ resume })
       const lease = { socket, epoch: opened.epoch, generation: own, listeners: [], player: null }
       current = lease
@@ -101,7 +103,23 @@ export function createMossLiveRuntime({ config, openSocket, createPlayer = creat
           if (typeof event.data === 'string') {
             if (event.data.length > MAX_FRAME) throw new Error('oversize_frame')
             const message = JSON.parse(event.data)
-            if (['screen-configured', 'screen-error', 'screen-reminders'].includes(message?.kind)) { onControl(message); return }
+            if (['screen-configured', 'screen-error', 'screen-reminders', 'task-update'].includes(message?.kind)) {
+              if (message.kind === 'task-update' && message.task && typeof message.task.delegationId === 'string'
+                && message.task.delegationId.length > 0 && message.task.delegationId.length <= 1024
+                && typeof message.task.status === 'string' && message.task.status.length <= 64
+                && typeof message.task.text === 'string' && message.task.text.length <= 2000) {
+                tasks.set(message.task.delegationId, { delegationId: message.task.delegationId, status: message.task.status,
+                  text: message.task.text, ...(Number.isSafeInteger(message.task.sequence) ? { sequence: message.task.sequence } : {}),
+                  deliverables: Array.isArray(message.task.deliverables) ? message.task.deliverables.slice(0, 16).map(file => ({
+                    fileRef: typeof file?.fileRef === 'string' ? file.fileRef.slice(0, 256) : null,
+                    name: typeof file?.name === 'string' ? file.name.slice(0, 256) : '',
+                    mime: typeof file?.mime === 'string' ? file.mime.slice(0, 128) : '',
+                    size: Number.isSafeInteger(file?.size) && file.size >= 0 ? file.size : null,
+                  })) : [] })
+                while (tasks.size > 64) tasks.delete(tasks.keys().next().value)
+              }
+              onControl(message); notify(); return
+            }
             output = session.receive(lease.epoch, message)
           } else {
             const bytes = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : event.data

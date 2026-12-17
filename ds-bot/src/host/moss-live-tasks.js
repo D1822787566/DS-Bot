@@ -2,6 +2,11 @@ const id = value => typeof value === 'string' && value.length > 0 && value.lengt
 const text = (value, limit) => typeof value === 'string' && value.trim() !== '' && [...value].length <= limit
 const terminal = status => ['completed', 'failed', 'stopped'].includes(status)
 const clip = value => [...String(value ?? '')].slice(0, 2000).join('')
+const deliverables = output => Array.isArray(output?.deliverables) ? output.deliverables.slice(0, 16).map(file => ({
+  fileRef: typeof file?.fileRef === 'string' && file.fileRef.length <= 256 ? file.fileRef : null,
+  name: clip(file?.name).slice(0, 256), mime: clip(file?.mime).slice(0, 128),
+  size: Number.isSafeInteger(file?.size) && file.size >= 0 ? file.size : null,
+})).filter(file => file.fileRef !== null || file.name !== '') : []
 const invalid = () => Object.assign(new Error('Invalid realtime task binding or input'), { code: 'moss-live/invalid' })
 
 // The authenticated host consumes shared delegation effects; the renderer and
@@ -26,7 +31,7 @@ export function createMossLiveTasks(rt, { botId, sessionId, isCurrent, onBind = 
     if (row.reported === fingerprint) return
     row.reported = fingerprint
     const value = { botId, sessionId, delegationId: row.delegationId, runId: row.runId,
-      sequence: row.sequence++, status: run.status, text: summary }
+      sequence: row.sequence++, status: run.status, text: summary, deliverables: deliverables(run.output) }
     try { onReport(value) } catch { /* transport is independent of work */ }
     try {
       const action = run.status === 'waiting_human' || terminal(run.status) ? 'session.commentary.append' : 'session.thinking.append'

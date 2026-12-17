@@ -294,9 +294,15 @@
 
 ### MLM-D46 — 2026-12-17 学习事件工具与三种语音界面
 
-- [代码证据] `dsbot_record_learning_event` 与 `dsbot_forget_learning_event` 已加入受信 MOSS function-call 工具。写入必须携带可信用户 voice journal 的 call/row/version 引用；助手发言不能作为证据。遗忘返回事件/派生进度删除且原聊天保留的明确范围。工具、学习 ledger 与相关 host 定向组合 87/87 通过。
+- [代码证据] `dsbot_record_learning_event` 与 `dsbot_forget_learning_event` 已加入受信 MOSS function-call 工具。写入必须携带可信用户 voice journal 的 call/row/version 引用；助手发言不能作为证据。遗忘返回事件/派生进度删除且原聊天保留的明确范围。工具、学习 ledger 与相关 host 定向组合 87/87 通过；自动提取在 MLM-D47 补齐。
 - [代码证据] `MossLiveMode` 支持聊天内嵌、悬浮和沉浸式三种显示模式，切换只改变显示载体，不断开通话、不改变麦克风/屏幕权限；模式控件复用既有 Dialog/按钮载体。浏览器布局、locale 和 view 定向 30/30 通过。
 - [未完成] 任务产物尚未自动关联既有工作台展示；app 全量基线失败、最终完整门禁及真实 MOSS/设备验收仍未完成。不能据此宣称阶段五整体交付。
+
+### MLM-D47 — 2026-12-17 自动事件提取与任务结果投影
+
+- [代码证据] `moss-live-learning.js` 监听可信 voice journal durable 事件，对用户明确的“今天/昨天/明天学习”表述按用户时区生成 progress/plan 事件；事件 ID 按日期、主题和证据稳定去重，跨日不合并，助手文本不触发。学习事件隔离测试 3/3 通过。
+- [代码证据] 任务 Run 的状态和 `output.deliverables` 经过宿主 task session 投影到受信 renderer；语音界面展示进行中、等待人工、完成/失败和交付文件名，不把任务状态伪造成 MOSS transcript。task session/runtime/view 定向组合 25/25 与 47/47 通过。
+- [代码证据] 最新 ds-bot 构建、client 生成物检查、治理检查和 lint（仅既有 warning）通过；隔离 smoke `mlm-final-entry-h` 最新 55/55，通过后确认 53217/58917 无监听。app 全量 1770 项为 1748 通过、20 跳过、2 项既有 `main-tray-reload` 日志/恢复时序失败；真实 MOSS/设备未验收。
 
 ## 推进状态
 

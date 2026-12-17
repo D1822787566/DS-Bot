@@ -2597,6 +2597,10 @@ function createWindow() {
   }
   contents.on('render-process-gone', (_event, details) => {
     if (mainWindow !== win) return
+    // Electron can report the exit before another load event gives us the new
+    // renderer PID. Read it from the WebContents now so Crashpad lookup is
+    // scoped to this renderer rather than a stale process or the GPU.
+    notePid()
     const wasReady = mainReady
     const stable = stableRenderer()
     if (mainReady) recoveryFailure = undefined

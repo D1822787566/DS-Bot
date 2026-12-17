@@ -255,7 +255,9 @@ export function install(rt, options = {}) {
         } else if (!['closing', 'ended'].includes(lease.phase)) throw new Error('Unexpected task event')
       }
       if (send(lease, lease.transport, JSON.stringify(message)) && message.action === 'media.configured' && lease.phase === 'ready') {
-        lease.taskSession?.attach({ isCurrent: () => valid(lease) && lease.phase === 'ready', send: value => send(lease, lease.upstream, JSON.stringify(value)) })
+          lease.taskSession?.attach({ isCurrent: () => valid(lease) && lease.phase === 'ready',
+            send: value => send(lease, lease.upstream, JSON.stringify(value)),
+            local: value => send(lease, lease.transport, JSON.stringify(value)) })
       }
     } catch { fail(lease) }
   }

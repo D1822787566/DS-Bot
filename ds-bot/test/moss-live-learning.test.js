@@ -41,3 +41,21 @@ test('repeated event is idempotent and correction supersedes prior progress', as
   await rt.recordMossLiveLearningEvent('bot', { ...event, eventId: 'corrected', version: 2, text: 'Reviewed limits', supersedes: 'event' })
   assert.deepEqual(rt.mossLiveLearningEvents('bot').map(row => row.text), ['Reviewed limits'])
 })
+
+test('durable user transcript automatically records dated progress and plans without assistant evidence', async () => {
+  let notify
+  const rt = setup()
+  rt.onMossLiveHistoryDurable = listener => { notify = listener; return () => {} }
+  // Reinstall on a fresh runtime so the durable observer is registered.
+  const { install } = await import('../src/host/moss-live-learning.js')
+  install(rt)
+  rt.mossLiveHistoryRows = () => [{ seq: 1, role: 'user', stable: true, callId: 'call', id: 'row-auto', version: 1, receivedAt: Date.UTC(2026, 0, 2), timeZone: 'UTC', text: '今天学完极限' }]
+  notify({ botId: 'bot', seq: 1 })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const [row] = rt.mossLiveLearningEvents('bot')
+  assert.equal(row.kind, 'progress')
+  assert.equal(row.topic, '极限')
+  assert.equal(row.date, '2026-01-02')
+  assert.equal(row.dateExpression, '今天')
+  assert.equal(row.evidence[0].rowId, 'row-auto')
+})

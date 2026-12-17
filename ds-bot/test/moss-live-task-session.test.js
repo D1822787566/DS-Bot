@@ -8,7 +8,7 @@ const created = (id = 'delegation', objective = 'Check the mock data.') => ({ ac
 } })
 const cancelled = id => ({ action: 'session.delegation.cancelled', data: { delegation_id: id } })
 const setup = (t, overrides = {}) => {
-  const runs = new Map(), listeners = new Map(), starts = [], cancellations = [], wires = []
+  const runs = new Map(), listeners = new Map(), starts = [], cancellations = [], wires = [], locals = []
   let owner = true, connected = true
   const rt = { botOf: () => ({}), readOnly: () => undefined, mossLiveRuns: {
     async start(args) { starts.push(args); const run = { runId: 'run-' + starts.length, status: 'running' }; runs.set(run.runId, run); return { run } },
@@ -18,9 +18,9 @@ const setup = (t, overrides = {}) => {
     ...overrides,
   } }
   const bridge = createMossLiveTaskSession(rt, { botId: 'bot', sessionId: 'moss', isOwner: () => owner })
-  const attach = () => bridge.attach({ isCurrent: () => connected, send: value => { wires.push(value); return true } })
+  const attach = () => bridge.attach({ isCurrent: () => connected, send: value => { wires.push(value); return true }, local: value => locals.push(value) })
   attach(); t.after(() => bridge.dispose())
-  return { bridge, rt, starts, cancellations, wires, runs, listeners, attach,
+  return { bridge, rt, starts, cancellations, wires, locals, runs, listeners, attach,
     detach() { connected = false; bridge.detach() }, reconnect() { connected = true; attach() }, revoke() { owner = false },
     update(status, text) { const run = runs.get('run-1'); run.status = status; run.output = { text }; listeners.get(run.runId)?.({ event: status === 'waiting_human' ? 'human.required' : 'run.' + status }) },
   }
@@ -36,6 +36,8 @@ test('one actual-session delegation dispatches once; terminal completion uses ac
   assert.ok(h.wires[0].content)
   assert.equal(h.wires[0].data, undefined)
   h.update('completed', 'Verified result.'); await tick()
+  assert.equal(h.locals.at(-1).kind, 'task-update')
+  assert.equal(h.locals.at(-1).task.text, 'Verified result.')
   const done = h.wires.at(-1)
   assert.equal(done.action, 'session.commentary.append'); assert.equal(done.status, 'completed')
   assert.equal(done.content, 'Verified result.'); assert.ok(done.event_id)

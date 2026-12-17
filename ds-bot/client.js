@@ -59,6 +59,10 @@ var init_zh = __esm({
       "Chat": "聊天",
       "Floating": "悬浮",
       "Immersive": "沉浸式",
+      "Tasks continue in DS Bot and their status appears here.": "任务会继续在 DS Bot 中执行，状态会显示在这里。",
+      "Task status": "任务状态",
+      "Approve or answer in DS Bot": "请在 DS Bot 中批准或回答",
+      "Presented": "已提供",
       "Automatic choices use the verified public voices and keep the saved result.": "自动选择使用已核实的公开音色，并保留保存的结果。",
       "MOSS voice ID": "MOSS 音色 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "请使用你的 MOSS 账户可用的音色 ID。此处不会播放试听。",
@@ -4253,6 +4257,10 @@ var init_ja = __esm({
       "Chat": "チャット",
       "Floating": "フローティング",
       "Immersive": "没入型",
+      "Tasks continue in DS Bot and their status appears here.": "タスクは DS Bot で続行され、状態がここに表示されます。",
+      "Task status": "タスクの状態",
+      "Approve or answer in DS Bot": "DS Bot で承認または回答してください",
+      "Presented": "提供済み",
       "Automatic choices use the verified public voices and keep the saved result.": "確認済みの公開音声から自動選択し、保存した結果を維持します。",
       "MOSS voice ID": "MOSS 音声 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "MOSS アカウントで利用できる音声 ID を指定してください。ここでは試聴しません。",
@@ -8884,6 +8892,10 @@ var init_ko = __esm({
       "Chat": "채팅",
       "Floating": "플로팅",
       "Immersive": "몰입형",
+      "Tasks continue in DS Bot and their status appears here.": "작업은 DS Bot에서 계속되며 상태가 여기에 표시됩니다.",
+      "Task status": "작업 상태",
+      "Approve or answer in DS Bot": "DS Bot에서 승인하거나 답변하세요",
+      "Presented": "제공됨",
       "Automatic choices use the verified public voices and keep the saved result.": "확인된 공개 음성에서 자동 선택하고 저장된 결과를 유지합니다.",
       "MOSS voice ID": "MOSS 음성 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "MOSS 계정에서 사용할 수 있는 음성 ID를 입력하세요. 여기서는 미리 듣기를 재생하지 않습니다.",
@@ -13560,6 +13572,10 @@ var init_es = __esm({
       "Chat": "Chat",
       "Floating": "Flotante",
       "Immersive": "Inmersiva",
+      "Tasks continue in DS Bot and their status appears here.": "Las tareas continúan en DS Bot y su estado aparece aquí.",
+      "Task status": "Estado de tareas",
+      "Approve or answer in DS Bot": "Aprueba o responde en DS Bot",
+      "Presented": "Presentado",
       "Automatic choices use the verified public voices and keep the saved result.": "La selección automática usa voces públicas verificadas y conserva el resultado guardado.",
       "MOSS voice ID": "ID de voz de MOSS",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Usa un ID de voz disponible en tu cuenta de MOSS. Aquí no se reproduce una muestra.",
@@ -18236,6 +18252,10 @@ var init_fr = __esm({
       "Chat": "Chat",
       "Floating": "Flottante",
       "Immersive": "Immersive",
+      "Tasks continue in DS Bot and their status appears here.": "Les tâches continuent dans DS Bot et leur état apparaît ici.",
+      "Task status": "État des tâches",
+      "Approve or answer in DS Bot": "Approuvez ou répondez dans DS Bot",
+      "Presented": "Présenté",
       "Automatic choices use the verified public voices and keep the saved result.": "La sélection automatique utilise des voix publiques vérifiées et conserve le choix enregistré.",
       "MOSS voice ID": "ID de voix MOSS",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Utilisez un ID de voix disponible sur votre compte MOSS. Aucun aperçu n’est lu ici.",
@@ -22867,6 +22887,10 @@ var init_de = __esm({
       "Chat": "Chat",
       "Floating": "Schwebend",
       "Immersive": "Immersiv",
+      "Tasks continue in DS Bot and their status appears here.": "Aufgaben laufen in DS Bot weiter; ihr Status erscheint hier.",
+      "Task status": "Aufgabenstatus",
+      "Approve or answer in DS Bot": "In DS Bot genehmigen oder antworten",
+      "Presented": "Bereitgestellt",
       "Automatic choices use the verified public voices and keep the saved result.": "Die automatische Auswahl nutzt geprüfte öffentliche Stimmen und behält das gespeicherte Ergebnis bei.",
       "MOSS voice ID": "MOSS-Stimmen-ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Verwende eine Stimmen-ID, die deinem MOSS-Konto zur Verfügung steht. Hier wird keine Hörprobe abgespielt.",
@@ -29116,8 +29140,9 @@ function createMossLiveRuntime({ config, openSocket, createPlayer = createMossLi
   let openingController = null;
   let generation = 0;
   let microphoneEnabled = false;
+  const tasks = /* @__PURE__ */ new Map();
   let ending = null;
-  const snapshot = () => ({ ...session.snapshot(), microphoneEnabled });
+  const snapshot = () => ({ ...session.snapshot(), microphoneEnabled, tasks: [...tasks.values()].map((task) => ({ ...task })) });
   const owns = (lease) => current2 === lease && lease.generation === generation;
   const notify2 = () => onState(snapshot());
   const disconnect = async () => {
@@ -29198,6 +29223,7 @@ function createMossLiveRuntime({ config, openSocket, createPlayer = createMossLi
       }
       if (socket.readyState !== 1) throw new Error("transport_not_open");
       socket.binaryType = "arraybuffer";
+      if (!resume) tasks.clear();
       const opened = session.open({ resume });
       const lease = { socket, epoch: opened.epoch, generation: own, listeners: [], player: null };
       current2 = lease;
@@ -29222,8 +29248,24 @@ function createMossLiveRuntime({ config, openSocket, createPlayer = createMossLi
           if (typeof event.data === "string") {
             if (event.data.length > MAX_FRAME) throw new Error("oversize_frame");
             const message = JSON.parse(event.data);
-            if (["screen-configured", "screen-error", "screen-reminders"].includes(message?.kind)) {
+            if (["screen-configured", "screen-error", "screen-reminders", "task-update"].includes(message?.kind)) {
+              if (message.kind === "task-update" && message.task && typeof message.task.delegationId === "string" && message.task.delegationId.length > 0 && message.task.delegationId.length <= 1024 && typeof message.task.status === "string" && message.task.status.length <= 64 && typeof message.task.text === "string" && message.task.text.length <= 2e3) {
+                tasks.set(message.task.delegationId, {
+                  delegationId: message.task.delegationId,
+                  status: message.task.status,
+                  text: message.task.text,
+                  ...Number.isSafeInteger(message.task.sequence) ? { sequence: message.task.sequence } : {},
+                  deliverables: Array.isArray(message.task.deliverables) ? message.task.deliverables.slice(0, 16).map((file) => ({
+                    fileRef: typeof file?.fileRef === "string" ? file.fileRef.slice(0, 256) : null,
+                    name: typeof file?.name === "string" ? file.name.slice(0, 256) : "",
+                    mime: typeof file?.mime === "string" ? file.mime.slice(0, 128) : "",
+                    size: Number.isSafeInteger(file?.size) && file.size >= 0 ? file.size : null
+                  })) : []
+                });
+                while (tasks.size > 64) tasks.delete(tasks.keys().next().value);
+              }
               onControl(message);
+              notify2();
               return;
             }
             output = session.receive(lease.epoch, message);
@@ -37622,7 +37664,24 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live"
         { className: "bt-moss-live-modes", role: "group", "aria-label": t("Voice interface") },
         [["moss-live", "Chat"], ["moss-live-floating", "Floating"], ["moss-live-immersive", "Immersive"]].map(([value, label]) => (0, import_react10.createElement)("button", { key: value, type: "button", className: "bt-soft", "aria-pressed": displayMode === value, onClick: () => setMode(value) }, t(label)))
       ),
-      (0, import_react10.createElement)("p", { className: "bt-note" }, t("Background tasks are not available in this call")),
+      (0, import_react10.createElement)("p", { className: "bt-note" }, t("Tasks continue in DS Bot and their status appears here.")),
+      (snapshot.tasks ?? []).length ? (0, import_react10.createElement)(
+        "div",
+        { className: "bt-moss-live-tasks", "aria-label": t("Task status"), role: "status" },
+        snapshot.tasks.map((task) => (0, import_react10.createElement)(
+          "div",
+          { className: "bt-moss-live-task", key: task.delegationId },
+          (0, import_react10.createElement)("strong", null, t("Task")),
+          ": ",
+          task.text || task.status,
+          task.status === "waiting_human" ? ` · ${t("Approve or answer in DS Bot")}` : "",
+          Array.isArray(task.deliverables) && task.deliverables.length ? (0, import_react10.createElement)(
+            "div",
+            { className: "bt-moss-live-deliverables" },
+            task.deliverables.map((file, index) => (0, import_react10.createElement)("div", { key: file.fileRef ?? index }, `${t("Presented")}: ${file.name || t("File")}`))
+          ) : null
+        ))
+      ) : null,
       view.transcriptVisible ? (0, import_react10.createElement)(
         "div",
         { ref: transcript, className: "bt-list", "aria-label": t("Call transcript"), role: "log", "aria-live": "polite" },
@@ -46300,6 +46359,7 @@ function assembleTeamActions({
     canReferenceChat: () => Boolean(host.canReferenceChat?.()),
     referenceChat: (sessionId, arg) => host.referenceChat?.(sessionId, arg),
     speech: () => host.speech?.(),
+    mossLiveCallOwner: () => host.mossLiveCallOwner?.(),
     createMossLive: (config, callbacks) => host.createMossLive?.(config, callbacks),
     voiceSetup: (providerId) => host.voiceSetup?.(providerId) ?? null,
     closingReply: (sessionId, turn) => host.closingReply?.(sessionId, turn),
@@ -49296,6 +49356,9 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-pane[data-moss-live] form .bt-input{min-width:0;flex:1}
 .bt-voice-pane[data-moss-live] .bt-voice-bar{flex-shrink:0;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;box-sizing:border-box;padding:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
 .bt-moss-live-modes{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin:2px 0}
+.bt-moss-live-tasks{align-self:stretch;max-width:100%;display:grid;gap:4px;text-align:start;overflow-wrap:anywhere}
+.bt-moss-live-task{padding:6px 8px;border:1px solid var(--bt-line-2);border-radius:8px;color:var(--bt-ink-2);font-size:12px;line-height:18px}
+.bt-moss-live-deliverables{margin-top:3px;color:var(--bt-ink-3);font-size:11px}
 .bt-voice-pane[data-moss-live-mode=moss-live-floating]{align-items:flex-end;justify-content:flex-end}
 .bt-voice-pane[data-moss-live-mode=moss-live-floating] .bt-voice-stage{max-width:380px;min-width:min(380px,100%);border:1px solid var(--bt-line-2);border-radius:18px;background:var(--bt-card);box-shadow:var(--dsw-elevation-panel,var(--bt-glass-shadow))}
 .bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-stage{max-width:none;width:100%;padding:clamp(20px,5vw,64px)}

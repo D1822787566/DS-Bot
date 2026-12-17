@@ -11,7 +11,7 @@ const id = value => typeof value === 'string' && value.trim() === value && value
 export function createMossLiveTaskSession(rt, { botId, sessionId, isOwner }) {
   const delegations = new MossLiveDelegations({ botId, sessionId, epoch: 1 })
   const outbox = new Map(), cancelling = new Map(), cancelled = new Set()
-  let connection = null, disposed = false, tasks
+  let connection = null, local = () => {}, disposed = false, tasks
   const owned = () => { try { return !disposed && isOwner() === true } catch { return false } }
   const current = () => { try { return owned() && connection?.isCurrent() === true } catch { return false } }
   const transmit = message => {
@@ -30,8 +30,10 @@ export function createMossLiveTaskSession(rt, { botId, sessionId, isOwner }) {
   }
   const notice = (delegationId, kind, content) => {
     const key = createHash('sha256').update(JSON.stringify([botId, sessionId, delegationId, kind])).digest('hex')
-    queue({ action: 'session.commentary.append', event_id: `mlm-task-${key}`,
-      delegation_id: null, status: 'in_progress', content })
+    const message = { action: 'session.commentary.append', event_id: `mlm-task-${key}`,
+      delegation_id: null, status: 'in_progress', content }
+    queue(message)
+    try { local({ kind: 'task-update', task: { botId, sessionId, delegationId, status: kind, text: content, sequence: 0 } }) } catch { /* renderer feedback is best effort */ }
   }
   const consume = effect => {
     if (!owned()) return
@@ -77,18 +79,22 @@ export function createMossLiveTaskSession(rt, { botId, sessionId, isOwner }) {
   }
   tasks = createMossLiveTasks(rt, { botId, sessionId, isCurrent: current,
     onBind: reference => { for (const effect of delegations.bindRun(reference)) consume(effect) },
-    onReport: report => { delegations.updateRun(report) }, send: queue,
+    onReport: report => {
+      delegations.updateRun(report)
+      try { local({ kind: 'task-update', task: report }) } catch { /* renderer feedback is best effort */ }
+    }, send: queue,
   })
   return {
     botId, sessionId, isOwned: owned,
     attach(next) {
       if (!owned() || typeof next?.send !== 'function' || typeof next.isCurrent !== 'function') return false
       connection = next
+      local = typeof next.local === 'function' ? next.local : () => {}
       for (const message of outbox.values()) if (message.delegation_id === null || !cancelled.has(message.delegation_id)) transmit(message)
       for (const state of cancelling.values()) cancel(state)
       return true
     },
-    detach() { connection = null },
+    detach() { connection = null; local = () => {} },
     receive(message) {
       if (!current()) return false
       if (acknowledgements.has(message?.action)) {
