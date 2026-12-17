@@ -1194,6 +1194,20 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-setup{height:32px;padding:0 14px;border-radius:16px;border:0;background:var(--bt-hover);color:var(--bt-ink);font:inherit;font-size:13px;cursor:pointer;transition:background-color .15s ease}
 .bt-voice-setup:hover{background:var(--bt-active)}
 .bt-voice-bar{display:flex;gap:16px;padding:0 0 32px}
+.bt-voice-pane[data-moss-live]{min-width:0;min-height:0}
+.bt-voice-pane[data-moss-live] .bt-voice-stage{box-sizing:border-box;min-width:0;min-height:0;width:100%;padding:12px;gap:6px;overflow:auto}
+.bt-voice-pane[data-moss-live] .bt-voice-orb{display:flex;align-items:center;justify-content:center;flex-shrink:1;min-height:40px;width:clamp(48px,16vh,160px);height:clamp(48px,16vh,160px);margin-bottom:0}
+.bt-voice-pane[data-moss-live] .bt-voice-orb>.bt-mark{max-width:100%;max-height:100%}
+.bt-voice-pane[data-moss-live] .bt-voice-orb>.bt-mark>svg{width:100%;height:100%}
+.bt-voice-pane[data-moss-live] .bt-voice-ring{background:color-mix(in srgb,var(--bt-moss-color,var(--bt-accent)) 12%,transparent)}
+.bt-voice-pane[data-moss-live] .bt-voice-ring-2{background:none;box-shadow:inset 0 0 0 1px var(--bt-moss-color,var(--bt-accent))}
+.bt-voice-pane[data-moss-live] .bt-voice-name{flex-shrink:0;min-height:36px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-voice-pane[data-moss-live] .bt-note{margin:0}
+.bt-voice-pane[data-moss-live] [role=log]{flex:1;min-height:44px;max-height:30vh;overflow:auto;align-self:stretch;text-align:start;overflow-wrap:anywhere}
+.bt-moss-live-line{font-size:14px;line-height:22px;color:var(--bt-ink);white-space:pre-wrap}
+.bt-voice-pane[data-moss-live] form{display:flex;flex-shrink:0;gap:8px;max-width:100%;width:100%}
+.bt-voice-pane[data-moss-live] form .bt-input{min-width:0;flex:1}
+.bt-voice-pane[data-moss-live] .bt-voice-bar{flex-shrink:0;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;box-sizing:border-box;padding:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
 .bt-voice-btn{position:relative;width:52px;height:52px;border-radius:50%;border:0;background:var(--bt-hover);color:var(--bt-ink);display:grid;place-items:center;cursor:pointer;transition:background-color .15s ease,transform .12s ease}
 .bt-voice-btn:hover{background:var(--bt-active)}
 .bt-voice-btn:active{transform:scale(.94)}

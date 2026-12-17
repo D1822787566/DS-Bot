@@ -571,6 +571,7 @@ export function ComposerPlus({ sessionId, inputActions, useInput, useSession, us
     },
     shown.files ? h('button', { type: 'button', role: 'menuitem', onClick: attach }, h(PaperclipIcon), h('span', { className: 'bt-menu-label' }, t('Add files'))) : null,
     canReference ? h('button', { type: 'button', role: 'menuitem', onMouseDown: keepComposerFocus, onClick: reference }, h(ChatsIcon), h('span', { className: 'bt-menu-label' }, t('Reference a chat'))) : null,
+    !isRoom && typeof actions.openMossLive === 'function' ? h('button', { type: 'button', role: 'menuitem', onClick: () => { setOpen(null); actions.openMossLive(target) } }, h(MicIcon), h('span', { className: 'bt-menu-label' }, t('Realtime voice (MOSS)'))) : null,
     canSetGoal(room, roster) ? h('button', { type: 'button', role: 'menuitem', onClick: goal }, h(GoalIcon), h('span', { className: 'bt-menu-label' }, t('Set a goal'))) : null,
     h('button', { type: 'button', role: 'menuitem', onClick: schedule }, h(ClockIcon), h('span', { className: 'bt-menu-label' }, t('Scheduled task')))), document.body) : null)
 }

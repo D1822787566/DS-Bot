@@ -1388,6 +1388,16 @@ test('savedWindow/saveWindow guard prototype keys and custom agent update/remove
 
 test('CLI profile config update and removal drop persisted and in-memory windows (#1896)', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-prof-win-'))
+  const codexSpec = ENGINES['local-codex-cli']
+  // Both model and profile sign-in probes must stay off the host's installed CLI.
+  ENGINES['local-codex-cli'] = {
+    ...codexSpec,
+    command: process.execPath,
+    commands: [process.execPath],
+    args: [FIXTURE('fake-codex.mjs')],
+    signedIn: undefined,
+  }
+  t.after(() => { ENGINES['local-codex-cli'] = codexSpec })
   const profileDir = join(home, 'profiles', 'codex-work')
   writeFileSync(join(home, 'state.json'), JSON.stringify({
     version: 1,
@@ -1440,6 +1450,9 @@ test('CLI profile config update and removal drop persisted and in-memory windows
 
   adapter.deps.saveWindow(route, 'gpt-5.4', 1_048_576)
   assert.equal((await adapter.resolveModel(route, 'gpt-5.4')).context.contextWindow, 1_048_576)
+  const engine = adapter.engines.get(route)
+  assert.equal(engine.engine.command, process.execPath)
+  assert.deepEqual(engine.engine.args, [FIXTURE('fake-codex.mjs')])
 
   // Renaming a profile keeps its learned window.
   await rt.localAgentsEndpoint('local-agent-profile-update', { baseRoute: 'local-codex-cli', id: 'work', name: 'Work Renamed' })

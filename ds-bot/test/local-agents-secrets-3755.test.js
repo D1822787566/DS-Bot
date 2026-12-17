@@ -944,7 +944,11 @@ test('P1-2: closeRetainedSession honors forceRelease during concurrent closing, 
 test('P1-3: late forget(id, { expectedSession }) never poisons a concurrent in-flight secret open', async (t) => {
   withHostProbeEnv(t)
   const cwd = mkdtempSync(join(tmpdir(), 'dsb-3755-p13-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const engines = []
+  t.after(async () => {
+    for (const engine of engines) await engine.close()
+    rmSync(cwd, { recursive: true, force: true })
+  })
 
   for (const { label, spec } of [
     {
@@ -957,7 +961,7 @@ test('P1-3: late forget(id, { expectedSession }) never poisons a concurrent in-f
     },
   ]) {
     const engine = new AcpEngine('local-acp-fake', spec, { findExecutable: path => path })
-    t.after(() => engine.close())
+    engines.push(engine)
 
     // Simulate an earlier slow open that already completed with lateSession.
     const lateSession = await engine.open('s1', { cwd, preset: 'workspace-write', model: 'default' })
@@ -1281,7 +1285,6 @@ test('probeModels() / listModels() never borrow secret-isolated workers or recei
 
 test('P2-1: list_secrets, request_secret, savedNote, and adapter instructions stay truthful for supportsSecretEnv: false and group local-agent sessions', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-3755-p21-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   writeFileSync(join(home, 'state.json'), JSON.stringify({
     version: 1,
     mainBotIds: ['m1'],
@@ -1298,7 +1301,10 @@ test('P2-1: list_secrets, request_secret, savedNote, and adapter instructions st
     questions: {},
   }))
   const ctx = fakeContext()
-  t.after(() => ctx.dispose())
+  t.after(async () => {
+    await ctx.dispose()
+    rmSync(home, { recursive: true, force: true })
+  })
   const rt = createRuntime(ctx, { home })
   await rt.load()
   rt.chatOwners.set('b1', 'b1')
@@ -1379,14 +1385,16 @@ test('P2-1: list_secrets, request_secret, savedNote, and adapter instructions st
 
   // 3) Adapter instructions for a group local-agent session explicitly append group no-secret-env rule.
   const recDir = mkdtempSync(join(tmpdir(), 'dsb-3755-grp-rec-'))
-  t.after(() => rmSync(recDir, { recursive: true, force: true }))
   const recordPath = join(recDir, 'acp.jsonl')
   const adapter = makeAdapter({
     acpArgs: ['--record', recordPath],
     isGroupSession: sid => sid === 'g-b1',
     secretEnvForSession: () => ({}),
   })
-  t.after(() => adapter.dispose())
+  t.after(async () => {
+    await adapter.dispose()
+    rmSync(recDir, { recursive: true, force: true })
+  })
 
   await collect(adapter.stream(options(
     'g-b1',

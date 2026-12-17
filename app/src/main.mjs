@@ -51,6 +51,7 @@ import { deferMaximizeOnShow, isAllowedWindowTitle, readWindowBounds, resolveRes
 import { pickPreferredLanguageTag } from './locale-match.mjs'
 import { subframeNavigationAllowed } from './frame-navigation.mjs'
 import { zoomKey, zoomLevel } from './zoom-keys.mjs'
+import { installScreenPicker } from './screen-picker.mjs'
 import { appCommandHistoryDirection, matchBrowserViewSurfaceAction, matchForwardedShortcut } from './shortcut-match.mjs'
 import { clearDetectedAppsCache, detectInstalledAppsCached, openInExternalApp, OpenInAppStore, withinRoot } from './open-in-app.mjs'
 
@@ -2397,6 +2398,8 @@ function createWindow() {
     },
   })
   if (material === 'vibrancy') keepVibrancy(win, sidebarFill)
+  const stopScreenPicker = installScreenPicker({ window: win, origin, ipcMain, getSources: async options => (await import('electron')).desktopCapturer.getSources(options) })
+  win.once('closed', stopScreenPicker)
   mainWindow = win
   mainReady = false
   mainReadySince = undefined

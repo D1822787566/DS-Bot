@@ -19,6 +19,7 @@ import { createStagedUploads } from './staged-uploads.js'
 import { createChannelRegistry } from './channel-registry.js'
 import { cloudAuthRoutes } from './cloud-auth.js'
 import { diagnosticsRoutes } from './diagnostics.js'
+import { mossLiveRoutes, mossLiveRequestMeta } from './moss-live-settings.js'
 import { phoneRoutes } from './phone.js'
 import { providerRoutes } from './providers.js'
 import { telemetryRoutes } from './telemetry.js'
@@ -784,6 +785,7 @@ export function install(rt) {
     throw err
   }
   registerChannelRoutes('diagnostics', diagnosticsRoutes(rt))
+  registerChannelRoutes('moss-live', mossLiveRoutes(rt))
   registerChannelRoutes('telemetry', telemetryRoutes(rt))
   registerChannelRoutes('sidebar', {
     'pin-order': {
@@ -3317,9 +3319,11 @@ export function install(rt) {
         let requestOrigin
         try { requestOrigin = new URL(request.url).origin } catch { requestOrigin = undefined }
         const endpoint = String(body?.endpoint ?? '')
-        const result = await handle(endpoint, body?.payload, request.signal, { requestOrigin, requestHost })
+        const realtime = endpoint === 'speech-live-status' || endpoint === 'speech-live-prepare' || endpoint === 'speech-live-history'
+        const realtimeMeta = realtime ? mossLiveRequestMeta(ctx, request) : undefined
+        const result = await handle(endpoint, body?.payload, request.signal, { requestOrigin, requestHost, ...realtimeMeta })
         const headers = { 'content-type': 'application/json' }
-        if (endpoint === 'session-trace' || endpoint === 'session-subagents') headers['cache-control'] = 'no-store'
+        if (endpoint === 'session-trace' || endpoint === 'session-subagents' || realtime) headers['cache-control'] = 'no-store'
         return new Response(JSON.stringify(result), { status: 200, headers })
       },
     })

@@ -1,5 +1,7 @@
 import { createElement as h, useLayoutEffect } from 'react'
 import { call } from './api.js'
+import { createMossLiveController } from './moss-live-controller.js'
+import { createMossLiveSocketFactory } from './moss-live-socket.js'
 import { isHex, inkText, paintCss } from './inks.js'
 import { DEFAULT_MASK, SHAPES, markupCache, maskOf } from './characters.js'
 import {
@@ -868,6 +870,11 @@ export function apply(ctx) {
         controller.toggleSource(CHATS_SOURCE, { trigger: '@', query: '', quoted: false, position: 'inline', span })
       },
       speech: () => ctx.get('remote.speech') ?? undefined,
+      createMossLive: (config, callbacks) => {
+        const connection = ctx.get('connection')
+        const openRawSocket = typeof connection?.openWebSocket === 'function' ? path => connection.openWebSocket(path) : undefined
+        return createMossLiveController(config, { ...callbacks, openSocket: createMossLiveSocketFactory({ config, openRawSocket }) })
+      },
       voiceSetup: (providerId) => {
         const navigation = ctx.get('pluginNavigation')
         if (navigation !== undefined) return { navigate: () => navigation.openBundle(VOICE_BUNDLE) }

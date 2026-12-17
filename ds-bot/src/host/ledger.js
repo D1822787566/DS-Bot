@@ -23,6 +23,19 @@ const SEARCH_MAX = 20
 const MAX_BOOKS = 32
 const MAX_BYTES = 32 * 1024 * 1024
 const LEDGER_CONCURRENCY = 8
+const validFileId = (value, minimum) => typeof value === 'bigint'
+  ? value >= BigInt(minimum)
+  : Number.isSafeInteger(value) && value >= minimum
+// Keep NTFS identities exact without making byte offsets or cache accounting
+// BigInts. Rounded Number identities supplied by adapters remain untrusted.
+const bookStat = stats => {
+  const size = Number(stats.size)
+  if (!Number.isSafeInteger(size) || size < 0) throw Object.assign(new RangeError('ledger file size exceeds safe byte offsets'), { code: 'EFBIG' })
+  return { size, ino: stats.ino, dev: stats.dev, isDirectory: () => stats.isDirectory?.() }
+}
+const sameFileIdentity = (a, b) => a !== undefined && b !== undefined
+  && validFileId(a.ino, 1) && validFileId(a.dev, 0)
+  && a.ino === b.ino && a.dev === b.dev
 // `bookFile()` hashes non-plain book ids into 32-char lowercase hex stems; directory-scan
 // `preload()` skips those stems so it never caches a file under its hash instead of its real id.
 const HASHED_BOOK_STEM = /^[0-9a-f]{32}$/
@@ -357,7 +370,7 @@ export function install(rt) {
     if (readOnly !== undefined) throw Object.assign(new Error(readOnly), { code: 'bot/read-only' })
   }
 
-  /** @type {Map<string, { records: object[], bySeq: Map<number, object>, size: number, bytes: number, ino: number, dev: number, readOnly: boolean, torn: boolean, view?: object, pendingImport?: string, pendingImportSet?: Set<object> }>} */
+  /** @type {Map<string, { records: object[], bySeq: Map<number, object>, size: number, bytes: number, ino: number | bigint, dev: number | bigint, readOnly: boolean, torn: boolean, view?: object, pendingImport?: string, pendingImportSet?: Set<object> }>} */
   const books = new Map()
   let totalBytes = 0
   /** @type {Map<string, Promise<unknown>>} */
@@ -869,7 +882,7 @@ export function install(rt) {
   }
   const statOf = (book) => {
     try {
-      const s = statSync(pathOf(book))
+      const s = bookStat(statSync(pathOf(book), { bigint: true }))
       if (s.isDirectory?.()) return undefined
       return { size: s.size, ino: s.ino, dev: s.dev }
     } catch {
@@ -881,7 +894,7 @@ export function install(rt) {
   // mistake a failed stat for an empty/absent book.
   const statOfStrictAsync = async (book) => {
     try {
-      const s = await stat(pathOf(book))
+      const s = bookStat(await stat(pathOf(book), { bigint: true }))
       assertNotDirectory(s, pathOf(book), 'stat')
       return { size: s.size, ino: s.ino, dev: s.dev }
     } catch (error) {
@@ -893,7 +906,7 @@ export function install(rt) {
     let fh
     try {
       fh = await openFile(pathOf(book), 'r')
-      const st = await fh.stat()
+      const st = bookStat(await fh.stat({ bigint: true }))
       assertNotDirectory(st, pathOf(book))
       const buf = await fh.readFile()
       const text = buf.toString('utf8')
@@ -949,7 +962,7 @@ export function install(rt) {
     const stat = !canWrite ? statOfLive(book) : undefined
     if (known !== undefined && !canWrite) {
       const currentSize = stat?.size ?? -1
-      const sameFile = stat !== undefined && stat.ino !== 0 && stat.ino === known.ino && stat.dev === known.dev
+      const sameFile = sameFileIdentity(stat, known)
       if ((stat === undefined && known.size === -1) || (!known.torn && sameFile && currentSize === known.size)) {
         touch(book, known)
         evict(book)
@@ -961,8 +974,8 @@ export function install(rt) {
         let validTail = false
         try {
           fd = openSync(pathOf(book), 'r')
-          const fdStat = fstatSync(fd)
-          if (!fdStat.isDirectory?.() && fdStat.ino !== 0 && fdStat.ino === known.ino && fdStat.dev === known.dev && fdStat.size >= known.size) {
+          const fdStat = bookStat(fstatSync(fd, { bigint: true }))
+          if (!fdStat.isDirectory?.() && sameFileIdentity(fdStat, known) && fdStat.size >= known.size) {
             const length = fdStat.size - known.size
             if (length === 0) {
               validTail = true
@@ -1009,7 +1022,7 @@ export function install(rt) {
     let fd
     try {
       fd = openSync(pathOf(book), 'r')
-      const fileStat = fstatSync(fd)
+      const fileStat = bookStat(fstatSync(fd, { bigint: true }))
       assertNotDirectory(fileStat, pathOf(book))
       ino = fileStat.ino
       dev = fileStat.dev
@@ -1066,7 +1079,7 @@ export function install(rt) {
             let rereadFd
             try {
               rereadFd = openSync(pathOf(book), 'r')
-              const rereadStat = fstatSync(rereadFd)
+              const rereadStat = bookStat(fstatSync(rereadFd, { bigint: true }))
               assertNotDirectory(rereadStat, pathOf(book))
               ino = rereadStat.ino
               dev = rereadStat.dev
@@ -1156,7 +1169,7 @@ export function install(rt) {
       if (disposed || (dropGen.get(book) ?? 0) !== gen) return emptyEntry()
       if (currentKnown !== undefined && !writableNow && !writes() && books.get(book) === currentKnown) {
         const currentSize = fileStat?.size ?? -1
-        const sameFile = fileStat !== undefined && fileStat.ino !== 0 && fileStat.ino === currentKnown.ino && fileStat.dev === currentKnown.dev
+        const sameFile = sameFileIdentity(fileStat, currentKnown)
         if ((fileStat === undefined && currentKnown.size === -1) || (!currentKnown.torn && sameFile && currentSize === currentKnown.size)) {
           touch(book, currentKnown)
           evict(book)
@@ -1167,11 +1180,11 @@ export function install(rt) {
           let validTail = false
           try {
             fh = await openFile(pathOf(book), 'r')
-            const fdStat = await fh.stat()
+            const fdStat = bookStat(await fh.stat({ bigint: true }))
             if (!disposed && !writes() && (dropGen.get(book) ?? 0) === gen && books.get(book) === currentKnown
               && !currentKnown.torn
               && !fdStat.isDirectory?.()
-              && fdStat.ino !== 0 && fdStat.ino === currentKnown.ino && fdStat.dev === currentKnown.dev && fdStat.size >= currentKnown.size) {
+              && sameFileIdentity(fdStat, currentKnown) && fdStat.size >= currentKnown.size) {
               const baseSize = currentKnown.size
               const baseCount = currentKnown.records.length
               const baseRecords = currentKnown.records
@@ -1192,8 +1205,7 @@ export function install(rt) {
                   && currentKnown.size === baseSize
                   && currentKnown.records === baseRecords
                   && currentKnown.records.length === baseCount
-                  && currentKnown.ino === fdStat.ino
-                  && currentKnown.dev === fdStat.dev
+                  && sameFileIdentity(currentKnown, fdStat)
                   && !currentKnown.torn) {
                   const chunk = tailBuf.subarray(0, offset)
                   const added = parseBook(chunk.toString('utf8'))
@@ -1209,8 +1221,7 @@ export function install(rt) {
                   validTail = true
                 } else if (!disposed && !writes() && (dropGen.get(book) ?? 0) === gen
                   && books.get(book) === currentKnown
-                  && currentKnown.ino === fdStat.ino
-                  && currentKnown.dev === fdStat.dev
+                  && sameFileIdentity(currentKnown, fdStat)
                   && currentKnown.size >= fdStat.size
                   && !currentKnown.torn) {
                   // A concurrent sync open() already tail-read at least up to fdStat.size;
@@ -1264,7 +1275,7 @@ export function install(rt) {
       let fh
       try {
         fh = await openFile(pathOf(book), 'r')
-        const st = await fh.stat()
+        const st = bookStat(await fh.stat({ bigint: true }))
         assertNotDirectory(st, pathOf(book))
         ino = st.ino
         dev = st.dev
@@ -1595,7 +1606,7 @@ export function install(rt) {
         }
       }
       try {
-        const preStat = await fh.stat()
+        const preStat = bookStat(await fh.stat({ bigint: true }))
         assertNotDirectory(preStat, filePath)
         const priorSize = preStat.size
         // Re-check lease and drop generation after open/stat awaits, before mutating bytes.
@@ -1624,7 +1635,7 @@ export function install(rt) {
           let inspected = false
           let postSize = -1
           try {
-            const postStat = await fh.stat()
+            const postStat = bookStat(await fh.stat({ bigint: true }))
             postSize = postStat.size
             inspected = true
           } catch (statError) {

@@ -10,6 +10,7 @@ import { OverlayBoundary } from '../../../ds-bot/src/client/overlay-boundary.js'
 import { settingsOwnsKeyboard } from '../../../ds-bot/src/client/overlay-hooks.js'
 import { SettingsDialog, preloadSettingsDialog } from './settings-entry-lazy.js'
 import { createChunkLoader, createRetryableLazy, scheduleIdlePreload } from './retryable-lazy.js'
+import { loadMossLiveView } from '../../../ds-bot/src/client/team-core/index.js'
 
 // Matches browser-pane.js PANEL_LINGER_MS (kept inline so browser-pane.js stays lazy).
 const PANEL_LINGER_MS = 300
@@ -27,6 +28,8 @@ export const coversConversation = ui => Boolean(ui.newChat) || ui.inbox === true
 function lazyOverlay(load, exportName, chunkPattern) {
   return createRetryableLazy(createChunkLoader(load, chunkPattern), mod => mod[exportName])
 }
+
+const LazyScreenPickerGate = lazyOverlay(() => import('./screen-picker.js'), 'ScreenPickerGate', /\/screen-picker(?:-[^/?#]+)?\.js(?:$|[?#])/i)
 
 const LazyNotificationWatcher = lazyOverlay(
   () => import('../../../ds-bot/src/client/notification-watcher.js'),
@@ -81,6 +84,11 @@ const LazyVoiceMode = lazyOverlay(
   () => import('../../../ds-bot/src/client/voice.js'),
   'VoiceMode',
   /\/voice(?:-[^/?#]+)?\.js(?:$|[?#])/i,
+)
+const LazyMossLiveMode = lazyOverlay(
+  loadMossLiveView,
+  'MossLiveMode',
+  /\/moss-live-view(?:-[^/?#]+)?\.js(?:$|[?#])/i,
 )
 const LazyContextMenu = lazyOverlay(
   () => import('../../../ds-bot/src/client/context-menu.js'),
@@ -371,6 +379,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
   const sideAppOpensMounted = useRef(false)
   if (hasSideAppOpens) sideAppOpensMounted.current = true
   return h(Fragment, null,
+    h(OverlayBoundary, { key: 'screen-picker', name: 'screen-picker', notify: false }, h(LazyScreenPickerGate)),
     h(OverlayBoundary, { key: 'ds-bot:notifications', name: 'notifications', notify: false },
       wrap(h(LazyNotificationWatcher, { useSessions, useSessionStatus, useRoster, useWork, useBotCompletions, useRegistry, actions }))),
     sideAppOpensMounted.current ? h(OverlayBoundary, { key: 'ds-bot:side-app-opens', name: 'side-app-opens', notify: false },
@@ -408,9 +417,9 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
       name: 'group-activity', reset: groupActivity, onDismiss: actions.closeGroupActivity, actions,
     }, createPortal(wrap(h(LazyGroupActivityDialog, { selection: groupActivity, room: activityRoom, bot: activityBot, actions, useWork, useComputer, readOnly: Boolean(roster.readOnly) })), document.body)) : null,
     ui.voice ? h(OverlayBoundary, {
-      name: 'voice', reset: ui.voice,
+      name: 'voice', reset: `${ui.voiceMode ?? 'classic'}:${ui.voice}`,
       onDismiss: () => actions.closeVoice?.(), actions,
-    }, createPortal(wrap(h(LazyVoiceMode, { key: ui.voice, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus })), document.body)) : null,
+    }, createPortal(wrap(h(ui.voiceMode === 'moss-live' ? LazyMossLiveMode : LazyVoiceMode, { key: `${ui.voiceMode ?? 'classic'}:${ui.voice}`, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus })), document.body)) : null,
     menu ? h(OverlayBoundary, {
       name: 'menu', active: !menuLeaving, notify: !menuLeaving,
       reset: `${menu.kind ?? ''}:${menu.id}:${menu.x}:${menu.y}`,

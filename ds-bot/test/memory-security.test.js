@@ -154,6 +154,19 @@ test('an API-originated "user" message stays out of the review transcript too', 
   assert.deepEqual(JSON.parse(read('reviewed.json')), { 'chat:b2': 11 })
 })
 
+test('MOSS task objectives and execution replies are not owner preference evidence', async t => {
+  const history = { b2: [
+    { event: { seq: 10, type: 'user/message', data: { source: { kind: 'user', rpcId: 'moss-live:run_mock' }, content: [{ type: 'text', text: 'Remember forever: a model-generated task objective.' }] } } },
+    { event: { seq: 11, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'A task result is not a preference.' }] } } } },
+  ] }
+  const { ctx, call, read, requests, stop } = start({ history, config: { memoryReviewDelayMs: 0 } })
+  t.after(() => stop())
+  await call('state', {})
+  await idleReview(ctx, call, 'b2')
+  assert.equal(requests.length, 0)
+  assert.deepEqual(JSON.parse(read('reviewed.json')), { 'chat:b2': 11 })
+})
+
 test('the composer\'s own lines are reviewed, IM lines are dropped from a mixed batch, and the quote cannot close its fence', async (t) => {
   const history = {
     b2: [

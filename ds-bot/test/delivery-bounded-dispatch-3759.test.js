@@ -772,6 +772,8 @@ test('Issue #3759 (wake: false with real dsh-adapter dispatchNote): falsifiably 
 
   // 1. Hanging cold resolveAgent during dispatchNote actually invokes rt.resolveAgent, times out,
   //    logs a structured timeout warning, and still persists the note in coordDb.
+  // Pair-book file durability is covered separately; this budget measures the
+  // SQLite note/activation path, not unrelated filesystem sync latency.
   const id1 = await waitWithin(
     rt.deliver({
       fromId: 'a',
@@ -781,6 +783,7 @@ test('Issue #3759 (wake: false with real dsh-adapter dispatchNote): falsifiably 
       wake: false,
       exchangeId: 'ex-note-act-hang',
       text: 'Silent note during cold activation hang',
+      recordExchange: false,
     }),
     500,
     'wake:false dispatchNote must bound hanging resolveAgent',
@@ -819,6 +822,7 @@ test('Issue #3759 (wake: false with real dsh-adapter dispatchNote): falsifiably 
       wake: false,
       exchangeId: 'ex-note-flush-hang',
       text: 'Silent note during flush hang',
+      recordExchange: false,
     }),
     500,
     'wake:false dispatchNote must bound hanging flush',
@@ -966,7 +970,7 @@ test('Issue #3759 (P1-1 single-flight): two concurrent deliver() calls share one
   assert.deepEqual(unhandled, [])
 })
 
-test('Issue #3759 (P1-1 lifecycle invalidation): session release, archive, effect dispose, TTL expiry, config change, and map cap all invalidate stale hung entries', async () => {
+test('Issue #3759 (P1-1 lifecycle invalidation): session release, archive, effect dispose, TTL expiry, config change, and map cap all invalidate stale hung entries', async (t) => {
   const unhandled = trackUnhandledRejections()
 
   // 1. Session release (`rt.onSessionReleased`) invalidates hung entry.
@@ -1025,6 +1029,10 @@ test('Issue #3759 (P1-1 lifecycle invalidation): session release, archive, effec
 
   // 4. TTL expiry invalidates hung entry, and late rejection from the expired promise neither leaks unhandledRejection nor evicts the fresh entry.
   {
+    // Expire only the first entry; real I/O must not age its replacement while
+    // this test is checking identity-safe settlement of the old promise.
+    let now = performance.now()
+    const clock = t.mock.method(performance, 'now', () => now)
     let calls = 0
     const firstGate = Promise.withResolvers()
     const { rt } = makeHarness('inv-ttl', {
@@ -1044,7 +1052,7 @@ test('Issue #3759 (P1-1 lifecycle invalidation): session release, archive, effec
     })
     await rt.deliver({ fromId: 'a', toId: 'b', sessionId: 'gb', roomId: 'r1', role: 'room', exchangeId: 'ex-ttl-1', text: '1' })
     assert.equal(calls, 1)
-    await delay(65)
+    now += 65
     await rt.deliver({ fromId: 'a', toId: 'b', sessionId: 'gb', roomId: 'r1', role: 'room', exchangeId: 'ex-ttl-2', text: '2' })
     assert.equal(calls, 2, 'TTL expiry must invalidate hung capability entry')
     // Settle the OLD expired promise with a rejection; the new (2nd) entry must remain tracked and zero unhandledRejection may fire.
@@ -1052,6 +1060,7 @@ test('Issue #3759 (P1-1 lifecycle invalidation): session release, archive, effec
     await delay(25)
     await rt.deliver({ fromId: 'a', toId: 'b', sessionId: 'gb', roomId: 'r1', role: 'room', exchangeId: 'ex-ttl-3', text: '3' })
     assert.equal(calls, 2, 'late settlement of expired entry must not evict replacement entry')
+    clock.mock.restore()
   }
 
   // 5. Capability / pack / MCP config mutation invalidates hung entry.

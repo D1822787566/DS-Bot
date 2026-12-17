@@ -68,6 +68,18 @@ if (startPage !== undefined) {
     // The Bot browsers, in the shape of DSH Desktop's browser bridge so that ds-bot drives both
     // alike; `forget` clears a key's storage, which here outlives the app.
     browser: browserBridge(),
+    screenPicker: {
+      subscribe: (run) => {
+        if (typeof run !== 'function') return () => {}
+        const request = (_event, value) => { if (value && typeof value.ticket === 'string' && Array.isArray(value.sources)) run(value) }
+        const closed = (_event, value) => { if (typeof value?.ticket === 'string') run({ ticket: value.ticket, closed: true }) }
+        ipcRenderer.on('ds-bot:screen-picker', request)
+        ipcRenderer.on('ds-bot:screen-picker-closed', closed)
+        return () => { ipcRenderer.removeListener('ds-bot:screen-picker', request); ipcRenderer.removeListener('ds-bot:screen-picker-closed', closed) }
+      },
+      choose: (ticket, token) => { if (typeof ticket === 'string' && (token === null || typeof token === 'string')) ipcRenderer.send('ds-bot:screen-picker-reply', { ticket, token }) },
+      cancel: () => { ipcRenderer.send('ds-bot:screen-picker-cancel') },
+    },
     // The app's own updater, for the About row's state and buttons.
     updates: updatesBridge(),
     // The app's own network proxy setting (system / custom / direct), applied live.

@@ -94,3 +94,7 @@ The full workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#how-we-work). The part
 - Commit messages in English, imperative subject, the reason in the body. Keep commits small.
 - The person who asked for the change is the commit author. Do not set an AI agent or bot as author or committer, and do not add `Co-authored-by` lines for one. Human authors of substantive external issues or accepted ideas may be credited via `Co-authored-by` using their GitHub noreply address (see [CONTRIBUTING.md](CONTRIBUTING.md#issue-co-author-credit)).
 - User-facing text in the plugin is English. Keep the README and README.zh.md in step when you change one of them.
+
+<!-- project-governance:start -->
+Read and follow [shared governance](docs/AGENT_GOVERNANCE.md), then [project rules](docs/PROJECT_RULES.md). Apply the user's current instructions and this project's existing authorization. Read the relevant decisions and proposals before changing their scope.
+<!-- project-governance:end -->

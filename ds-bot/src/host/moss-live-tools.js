@@ -1,0 +1,73 @@
+const schema = properties => ({ type: 'object', properties, additionalProperties: false })
+export const MOSS_LIVE_TOOLS = Object.freeze([
+  { type: 'function', name: 'dsbot_read_memory', description: 'Read this Bot’s effective DS Bot memory. Use before claiming a saved preference or previous learning progress. Empty results mean no match, not proof that nothing happened.',
+    parameters: schema({ query: { type: 'string', maxLength: 120 } }), execution_mode: 'sync', read_only: true },
+  { type: 'function', name: 'dsbot_read_chat', description: 'Search this Bot’s trusted voice history or read around a returned voice anchor. User words are evidence; assistant speech is context, not proof of user facts.',
+    parameters: schema({ query: { type: 'string', maxLength: 160 }, around: { type: 'string', maxLength: 8192 }, offset: { type: 'integer', minimum: 0 } }), execution_mode: 'sync', read_only: true },
+])
+
+export function createMossLiveTools({ rt, botId, valid, send, maxCalls = 128, maxConcurrent = 4, state = new Map() }) {
+  const calls = state
+  let closed = false, running = 0
+  const current = () => !closed && valid()
+  const write = value => current() && send(value)
+  const argumentsOf = (name, raw) => {
+    const args = JSON.parse(raw)
+    const keys = name === 'dsbot_read_memory' ? ['query'] : ['query', 'around', 'offset']
+    if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !keys.includes(key))
+      || (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > (name === 'dsbot_read_memory' ? 120 : 160)))
+      || (args.around !== undefined && (typeof args.around !== 'string' || args.around.length > 8192))
+      || (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 0))) throw new Error('Invalid arguments')
+    return args
+  }
+  const execute = data => {
+    if (!current() || typeof data.call_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.call_id)
+      || !MOSS_LIVE_TOOLS.some(tool => tool.name === data.name) || typeof data.arguments !== 'string' || data.arguments.length > 16_000) return false
+    const signature = JSON.stringify([data.name, data.arguments])
+    const existing = calls.get(data.call_id)
+    if (existing) return existing.signature === signature
+    if (calls.size >= maxCalls || running >= maxConcurrent) return false
+    const call = { signature, phase: 'running' }
+    calls.set(data.call_id, call); running++
+    void Promise.resolve().then(async () => {
+      let args
+      try { args = argumentsOf(data.name, data.arguments) } catch { return { error: 'invalid_arguments' } }
+      if (!current()) return undefined
+      if (data.name === 'dsbot_read_memory') {
+        if (typeof rt.mossLiveReadMemory !== 'function') return { error: 'memory_unavailable' }
+        const result = await rt.mossLiveReadMemory(botId, { ...args, limit: 20, budget: 4000 })
+        return { memory: result?.text ?? result?.entries?.map(entry => entry.text).join('\n') ?? '', truncated: result?.truncated === true }
+      }
+      if (typeof rt.mossLiveChatQuery !== 'function') return { error: 'history_unavailable' }
+      const found = await rt.mossLiveChatQuery(botId, { ...args, limit: 8 })
+      return { lines: found.lines, unavailable: found.unavailable === true, exact: found.exact }
+    }).catch(() => ({ error: 'unavailable' })).then(result => {
+      if (!current() || result === undefined) return
+      let output
+      try { output = JSON.stringify(result) } catch { output = '{"error":"unavailable"}' }
+      if (typeof output !== 'string' || Buffer.byteLength(output) > 16_000) output = '{"error":"result_too_large"}'
+      call.phase = 'echo'
+      write({ action: 'conversation.item.create', item: { type: 'function_call_output', call_id: data.call_id, output } })
+    }).finally(() => { running-- })
+    return true
+  }
+  return {
+    receive(message) {
+      if (!current()) return false
+      if (message.action === 'response.function_call_arguments.done') return execute(message.data ?? {})
+      if (message.action === 'response.done') {
+        for (const call of message.data?.response?.output ?? []) if (call.type === 'function_call' && !execute(call)) return false
+      }
+      if (message.action === 'conversation.item.created') {
+        const item = message.data?.item
+        const call = item?.type === 'function_call_output' ? calls.get(item.call_id) : undefined
+        if (call?.phase === 'echo') {
+          call.phase = 'continued'
+          write({ action: 'response.create', event_id: `tool-${item.call_id}`, response: { call_ids: [item.call_id] } })
+        }
+      }
+      return true
+    },
+    close() { closed = true },
+  }
+}

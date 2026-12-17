@@ -59,6 +59,7 @@ export function createRunCoordinator(rt, auth) {
   const byRequestId = new Map() // requestId -> runId
   const inflightIdem = new Map() // scopedIdemKey -> { fingerprint, record }
   const pendingGroupLaunches = new Set() // trackers waiting for a busy room to become idle
+  const mossReservations = new Set()
   let pendingLaunchTimer = null
   const files = new Map() // fileRef -> { kind, sessionId, botId, roomId, seq, index, attachmentId, name, mime, size }
 
@@ -80,6 +81,7 @@ export function createRunCoordinator(rt, auth) {
       runId: record.runId,
       tokenId: record.tokenId,
       tokenName: record.tokenName,
+      ...(record.originKind ? { originKind: record.originKind } : {}),
       target: record.target,
       mode: record.mode,
       runStatus: record.status,
@@ -114,6 +116,7 @@ export function createRunCoordinator(rt, auth) {
       runId: work.apiRunId,
       tokenId: meta.tokenId ?? null,
       tokenName: meta.tokenName ?? null,
+      ...(meta.originKind ? { originKind: meta.originKind } : {}),
       target: meta.target ?? {
         kind: work.roomId ? 'group' : 'bot',
         id: work.roomId ?? work.botId ?? '',
@@ -162,7 +165,7 @@ export function createRunCoordinator(rt, auth) {
         sessionId: null,
         logicalAddress: wid,
         status: 'idle',
-        originKind: 'api',
+        originKind: record.originKind ?? 'api',
         apiRunId: record.runId,
         apiIdempotencyKey: idempotencyKey,
         apiMeta: serializeMeta(record),
@@ -173,10 +176,10 @@ export function createRunCoordinator(rt, auth) {
           workId: wid,
           kind: 'request',
           dedupKey: `api-input:${record.runId}`,
-          senderAddress: `api:${record.tokenId ?? 'unknown'}`,
+          senderAddress: record.originKind === 'moss-live' ? `moss-live:${record.target.id}` : `api:${record.tokenId ?? 'unknown'}`,
           bodyPreview: inputText.slice(0, 400),
           payload: { text: inputText, attachmentCount },
-          dshIdempotencyKey: `api:${record.tokenId ?? 'unknown'}:${record.runId}`,
+          dshIdempotencyKey: record.requestId,
           wake: false,
         })
       }
@@ -215,7 +218,7 @@ export function createRunCoordinator(rt, auth) {
             sessionId: null,
             logicalAddress: wid,
             status: 'idle',
-            originKind: 'api',
+            originKind: record.originKind ?? 'api',
             apiRunId: record.runId,
             apiIdempotencyKey: null,
             apiMeta: serializeMeta(record),
@@ -876,7 +879,7 @@ export function createRunCoordinator(rt, auth) {
     for (const listener of tracker.listeners) {
       try { listener(entry) } catch { /* isolate subscriber errors */ }
     }
-    rt.apiEmitGlobal?.(type, {
+    if (tracker.run.originKind !== 'moss-live') rt.apiEmitGlobal?.(type, {
       target: tracker.run.target,
       ...payload,
     })
@@ -935,6 +938,7 @@ export function createRunCoordinator(rt, auth) {
     tracker.releaseAttachments = null
     tracker.releaseSlot?.()
     tracker.releaseSlot = null
+    if (tracker.mossLive) mossReservations.delete(run.target.id)
 
     if (!tracker.withdrawPendingGroupPrompt) byRequestId.delete(tracker.requestId)
     syncRoomFeedTap()
@@ -1321,6 +1325,7 @@ export function createRunCoordinator(rt, auth) {
   let offStreamEvent = null
   let sessionTurns = new WeakMap()
   let liveSessionTurns = new Map()
+  let mossLiveListening = false
 
   function bindChatTurn(tracker, sid, turn) {
     tracker.chatTurn = turn
@@ -1398,6 +1403,11 @@ export function createRunCoordinator(rt, auth) {
     if (event.type === 'user/message') {
       const source = event.data?.source
       const rpcId = source?.rpcId
+      if (turn !== undefined) {
+        // An independently cancellable Run must not own a turn shared with a
+        // later user steer, a peer message, or an unidentifiable prompt.
+        ;(turn.promptIds ??= new Set()).add(typeof rpcId === 'string' ? rpcId : source)
+      }
       const fromIm = typeof rpcId === 'string' && rpcId.startsWith('im:')
       if (turn !== undefined && (source?.kind === 'user' || source?.kind === 'schedule' || fromIm)) {
         turn.hasPrompt = true
@@ -1407,11 +1417,11 @@ export function createRunCoordinator(rt, auth) {
           }
         }
       }
-      if (typeof rpcId === 'string' && rpcId.startsWith('api:')) {
+      if (typeof rpcId === 'string' && (rpcId.startsWith('api:') || rpcId.startsWith('moss-live:'))) {
         const runId = byRequestId.get(rpcId)
         const tracker = runId ? active.get(runId) : undefined
         if (tracker !== undefined && !isTerminal(tracker.run.status)) {
-          if (Number.isInteger(event.seq)) {
+          if (Number.isInteger(event.seq) && tracker.run.originKind !== 'moss-live') {
             apiVia.set(sid, { ...apiVia.get(sid), [event.seq]: tracker.run.tokenName || 'API' })
           }
           if (tracker.run.target.kind === 'group') {
@@ -1757,6 +1767,7 @@ export function createRunCoordinator(rt, auth) {
   }
 
   function detachListeners() {
+    if (mossLiveListening && !disposed) return
     offSessionEvent?.()
     offSessionEvent = null
     offStreamEvent?.()
@@ -1913,6 +1924,7 @@ export function createRunCoordinator(rt, auth) {
         throw Object.assign(new Error('Run ended before dispatch'), { status: 409, code: 'api/cancelled' })
       }
       assertRunAuthorized(record, principal)
+      tracker.assertDispatch?.()
       if (!writes()) throw Object.assign(new Error('Host is read-only'), { status: 503, code: 'bot/read-only' })
     }
     try {
@@ -1936,7 +1948,7 @@ export function createRunCoordinator(rt, auth) {
         checkFileDispatch,
         dispatchSignal,
         fileReceipts: files.length > 0 ? (tracker.fileReceipts ??= new Map()) : undefined,
-        beforePrompt: record.target.kind === 'bot' ? () => { tracker.dispatched = true } : undefined,
+        beforePrompt: record.target.kind === 'bot' ? () => { tracker.assertDispatch?.(); tracker.dispatched = true } : undefined,
       })
       if (result?.deferred !== true) {
         for (const attachment of attachments) {
@@ -1967,6 +1979,10 @@ export function createRunCoordinator(rt, auth) {
   }
 
   async function startBotRun({ principal, bot, text, mode = 'chat', title, attachments = [], idempotencyKey, signal, acquireStreamLease }) {
+    return createBotRun({ principal, bot, text, mode, title, attachments, idempotencyKey, signal, acquireStreamLease })
+  }
+
+  async function createBotRun({ principal, bot, text, mode = 'chat', title, attachments = [], idempotencyKey, signal, acquireStreamLease, mossLive = false }) {
     if (!writes()) throw Object.assign(new Error('Host is read-only'), { status: 503, code: 'bot/read-only' })
     if (mode === 'task') {
       throw Object.assign(
@@ -1989,28 +2005,35 @@ export function createRunCoordinator(rt, auth) {
 
     // Idempotency check before acquiring a run slot or sending anything.
     const idemRecord = checkIdempotency({
-      tokenId: principal.keyId,
+      tokenId: mossLive ? 'moss-live' : principal.keyId,
       targetKind: 'bot',
       targetId: bot.id,
       idempotencyKey,
       payload: { targetKind: 'bot', targetId: bot.id, mode: cleanMode, text: cleanText, title: title ?? null, attachments: attachments.map(a => a.fingerprint ?? a.id ?? a.name) },
     })
     if (idemRecord.replay !== undefined) {
+      if ((idemRecord.originKind === 'moss-live') !== mossLive) {
+        throw Object.assign(new Error('Idempotency-Key belongs to a different input channel'), { status: 409, code: 'api/idempotency-conflict' })
+      }
       for (const attachment of attachments) attachment.markConsumed?.()
       return { run: idemRecord.replay, replayed: true }
     }
 
-    const slot = auth.acquireRunSlot(principal)
+    const assertDispatch = mossLive ? () => assertMossLiveIdle(bot) : undefined
+    assertDispatch?.()
+    if (mossLive) mossReservations.add(bot.id)
+    const slot = mossLive ? { ok: true } : auth.acquireRunSlot(principal)
     if (!slot.ok) throw Object.assign(new Error(slot.message), { status: slot.status, code: slot.code, details: slot.details })
 
     const runId = newRunId()
-    const requestId = `api:${principal.keyId}:${runId}`
+    const requestId = mossLive ? `moss-live:${runId}` : `api:${principal.keyId}:${runId}`
     const now = Date.now()
     const record = {
       runId,
       requestId,
-      tokenId: principal.keyId,
-      tokenName: principal.name,
+      tokenId: mossLive ? null : principal.keyId,
+      tokenName: mossLive ? null : principal.name,
+      ...(mossLive ? { originKind: 'moss-live' } : {}),
       target: { kind: 'bot', id: bot.id, name: bot.name },
       mode: cleanMode,
       status: 'queued',
@@ -2030,6 +2053,8 @@ export function createRunCoordinator(rt, auth) {
       requestId,
       sessions: new Set(),
       dispatched: false,
+      mossLive,
+      assertDispatch: mossLive ? undefined : assertDispatch,
       events: [],
       eventSeq: 0,
       listeners: new Set(),
@@ -2059,6 +2084,7 @@ export function createRunCoordinator(rt, auth) {
       if (idemRecord.key !== undefined) inflightIdem.delete(idemRecord.key)
       byRequestId.delete(requestId)
       active.delete(runId)
+      if (mossLive) mossReservations.delete(bot.id)
       tracker.releaseSlot?.()
       tracker.releaseSlot = null
       throw error
@@ -2089,7 +2115,10 @@ export function createRunCoordinator(rt, auth) {
       return { run: toPublicView(record), replayed: false }
     } catch (error) {
       if (idemRecord.key !== undefined) inflightIdem.delete(idemRecord.key)
-      if (record.status === 'stopped' && !tracker.dispatched) return { run: toPublicView(record), replayed: false }
+      if (record.status === 'stopped' && !tracker.dispatched) {
+        if (mossLive) mossReservations.delete(bot.id)
+        return { run: toPublicView(record), replayed: false }
+      }
       finishRun(tracker, 'failed', { error: { code: error?.code ?? 'api/send-failed', message: error?.message ?? String(error) } })
       if (!tracker.dispatched && error?.code === 'api/client-closed') {
         releasePreDispatchIdempotency(record, idemRecord.key)
@@ -2276,7 +2305,7 @@ export function createRunCoordinator(rt, auth) {
       if (inflight.fingerprint !== fingerprint) {
         throw Object.assign(new Error('Idempotency-Key was already used with a different request payload'), { status: 409, code: 'api/idempotency-conflict' })
       }
-      return { replay: toPublicView(inflight.record) }
+      return { replay: toPublicView(inflight.record), originKind: inflight.record.originKind }
     }
 
     const db = readableDb()
@@ -2289,7 +2318,7 @@ export function createRunCoordinator(rt, auth) {
           if (savedFp !== undefined && savedFp !== fingerprint) {
             throw Object.assign(new Error('Idempotency-Key was already used with a different request payload'), { status: 409, code: 'api/idempotency-conflict' })
           }
-          if (prev !== undefined) return { replay: toPublicView(prev) }
+          if (prev !== undefined) return { replay: toPublicView(prev), originKind: prev.originKind }
         }
       } catch (error) {
         if (error?.code === 'api/idempotency-conflict') throw error
@@ -2301,7 +2330,7 @@ export function createRunCoordinator(rt, auth) {
           throw Object.assign(new Error('Idempotency-Key was already used with a different request payload'), { status: 409, code: 'api/idempotency-conflict' })
         }
         const prev = memRuns.get(existing.runId)
-        if (prev !== undefined) return { replay: toPublicView(prev) }
+        if (prev !== undefined) return { replay: toPublicView(prev), originKind: prev.originKind }
       }
     }
     return { key, fingerprint }
@@ -2309,7 +2338,7 @@ export function createRunCoordinator(rt, auth) {
 
   function getRunForPrincipal(runId, principal) {
     const record = loadRunRecord(runId)
-    if (record === undefined) return { ok: false, status: 404, code: 'run/not-found', message: 'Run not found' }
+    if (record === undefined || record.originKind === 'moss-live') return { ok: false, status: 404, code: 'run/not-found', message: 'Run not found' }
     // Verify the caller still has access to the target (handles revoked or newly-private Bots).
     if (record.target.kind === 'bot') {
       const access = principal.assertBotAccess(record.target.id)
@@ -2325,6 +2354,7 @@ export function createRunCoordinator(rt, auth) {
     const cap = Math.max(1, Math.min(200, Number(limit) || 50))
     const list = []
     for (const record of listAllRunRecords()) {
+      if (record.originKind === 'moss-live') continue
       if (targetId && record.target.id !== targetId) continue
       if (status && record.status !== status) continue
       const allowed = record.target.kind === 'bot'
@@ -2690,6 +2720,75 @@ export function createRunCoordinator(rt, auth) {
     return Object.fromEntries([...apiVia.entries()].map(([sid, seqs]) => [sid, { ...seqs }]))
   }
 
+  function assertMossLiveIdle(bot) {
+    const sid = rt.chatOf(bot.id)
+    if (disposed || !writes() || rt.botOf(bot.id) !== bot || !sid || rt.chatOwners.get(sid) !== bot.id) {
+      throw Object.assign(new Error('The current Bot is unavailable'), { code: 'moss-live/unavailable' })
+    }
+    const agent = ctx.get?.('agents')?.get(sid)
+    if (mossReservations.has(bot.id) || rt.live.get(sid)?.turn !== undefined || rt.hasSubagents?.(sid) === true
+      || rt.effortReplayTurn?.(sid) !== undefined || (agent?.inbox?.nextStep?.length ?? 0) > 0
+      || (agent?.inbox?.nextTurn?.length ?? 0) > 0) {
+      throw Object.assign(new Error('The current Bot is busy; this task was not started'), { code: 'moss-live/busy' })
+    }
+  }
+
+  function mossLiveRecord({ botId, runId }) {
+    const record = loadRunRecord(runId)
+    if (record?.originKind !== 'moss-live' || record.target.kind !== 'bot' || record.target.id !== botId) {
+      throw Object.assign(new Error('Run not found'), { code: 'run/not-found' })
+    }
+    return record
+  }
+
+  // Host-only capability: no bearer token, fabricated principal, approval
+  // responder or group target is exposed to the realtime model.
+  const mossLiveRuns = {
+    async start({ botId, text, idempotencyKey }) {
+      await rt.load()
+      if (typeof idempotencyKey !== 'string' || !idempotencyKey.startsWith('mlm:') || idempotencyKey.length > 200) {
+        throw Object.assign(new Error('A bounded task idempotency key is required'), { code: 'moss-live/invalid' })
+      }
+      const bot = rt.botOf(botId)
+      if (!bot) throw Object.assign(new Error('The current Bot is unavailable'), { code: 'moss-live/unavailable' })
+      mossLiveListening = true
+      attachListeners()
+      return createBotRun({ bot, text, idempotencyKey, mossLive: true })
+    },
+    get(reference) { return toPublicView(mossLiveRecord(reference)) },
+    subscribe({ botId, runId, onEvent }) {
+      mossLiveRecord({ botId, runId })
+      return subscribeRun(runId, onEvent)
+    },
+    modify(reference) {
+      const record = mossLiveRecord(reference)
+      return { applied: false, run: toPublicView(record),
+        message: 'The modification was not applied. This chat Run cannot be safely rewritten; let it finish or stop it before sending a revised task.' }
+    },
+    async cancel(reference) {
+      const record = mossLiveRecord(reference)
+      if (isTerminal(record.status)) return { ok: true, run: toPublicView(record) }
+      const tracker = active.get(record.runId)
+      const owns = () => {
+        const sid = rt.chatOf(record.target.id)
+        const turn = tracker?.chatTurn
+        return !disposed && writes() && tracker !== undefined && !isTerminal(record.status)
+          && record.sessionId === sid && rt.chatOwners.get(sid) === record.target.id
+          && turn !== undefined && sessionTurns.get(ctx.get?.('agents')?.get(sid)?.session) === turn
+          && turn.promptIds?.size === 1 && turn.promptIds.has(record.requestId)
+          && rt.live.get(sid)?.turn === turn.number
+      }
+      const unsafe = () => ({ ok: false, code: 'moss-live/unsafe-stop',
+        message: 'Cannot safely stop this task: its Run no longer exclusively owns the current work.', run: toPublicView(record) })
+      if (!owns() || typeof rt.stopMossLiveChat !== 'function') return unsafe()
+      const result = await rt.stopMossLiveChat({ botId: record.target.id, sessionId: record.sessionId,
+        turn: tracker.chatTurn.number, owns })
+      if (result !== true) return unsafe()
+      finishRun(tracker, 'stopped', { error: { code: 'moss-live/cancelled', message: 'Cancelled by the user' } })
+      return { ok: true, run: toPublicView(record) }
+    },
+  }
+
   function dispose() {
     disposed = true
     if (rt.reconcileApiRuns === reconcileInterruptedApiRunsAsync) rt.reconcileApiRuns = undefined
@@ -2737,6 +2836,7 @@ export function createRunCoordinator(rt, auth) {
     registerFile,
     getFileDescriptor,
     apiViaView,
+    mossLiveRuns,
     dispose,
   }
 }

@@ -9,6 +9,7 @@ import { ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO
 import { currentColor, isColor, normalize, unquote } from './text.js'
 import { comparePinOrder, reorderIdList } from '../shared/conversation-order.js'
 import { nameProblem } from '../shared/mentions.js'
+import { applyMossLivePatch, cleanMossLivePatch } from '../shared/moss-live/settings.js'
 
 const BROWSER_GRANT_KINDS = new Set(['post', 'upload', 'download', 'delete', '*'])
 export const API_ACTOR = Symbol('external API')
@@ -916,6 +917,7 @@ export function install(rt) {
       : ['off', 'hybrid', 'script', 'code-only'].includes(patch.codeMode) ? patch.codeMode
       : (() => { throw new Error('Choose codeMode "off", "hybrid", "script", or "code-only"') })()
     checkAccess()
+    const mossLivePatch = patch.mossLive === undefined ? undefined : cleanMossLivePatch(patch.mossLive)
     // Checked first, so a pick that is gone or broken leaves everything else unchanged.
     const presetPick = cleanPreset(patch.agentPreset)
     const presetBefore = bot.agentPreset
@@ -1035,6 +1037,11 @@ export function install(rt) {
     const instructionsBefore = bot.instructions
     if (patch.role !== undefined) bot.role = String(patch.role).trim().slice(0, ROLE_MAX)
     if (patch.instructions !== undefined) bot.instructions = String(patch.instructions).trim()
+    if (mossLivePatch !== undefined) {
+      const next = applyMossLivePatch(bot.mossLive, mossLivePatch)
+      if (next === undefined) delete bot.mossLive
+      else bot.mossLive = next
+    }
     let modelChanged = false
     if (patch.color !== undefined) {
       if (patch.color === null) delete bot.color

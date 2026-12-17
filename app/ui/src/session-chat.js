@@ -22,6 +22,7 @@ import { ReplyGuide } from '../../../ds-bot/src/client/reading.js'
 import { addPage, applyFrame, emptyLog, pageBefore, writingBlocks } from '../../../ds-bot/src/client/session-log.js'
 import { messageAnchor, sessionEventMessageId } from '../../../ds-bot/src/client/message-jump.js'
 import { deepEqual } from '../../../ds-bot/src/client/sources.js'
+import { loadMossLiveHistory } from '../../../ds-bot/src/client/team-core/index.js'
 import { clockLabel, elapsedLabel, messageClock, normalizeFileLinks } from '../../../ds-bot/src/client/text.js'
 import { layoutOf, thinkingShown } from '../../../ds-bot/src/client/themes.js'
 import { ViaTag, contentParts, mentionableBots } from '../../../ds-bot/src/client/user-message.js'
@@ -40,6 +41,7 @@ import { CHAT_NODE_SLOT, SlotErrorBoundary, SlotOutlet, slots as defaultSlots, u
 import { UserMessageText, copyableUserText } from './user-text.js'
 
 const NO_LOCALE = () => {}
+const EMPTY_VOICE_HISTORY = Object.freeze({ rows: [], more: false, loading: false, error: false })
 
 // Subscribe to the active interface language so memoized transcript rows receive `lang`
 // and re-render on a language switch without pulling React into pure `./locale.js`.
@@ -1221,7 +1223,7 @@ const UserRow = memo(function UserRow({ row, sessionId, parent, mode, ancestors,
       sentAt ? h('span', { className: 'dsb-dsh-msg-time', title: timeTitle }, sentAt) : null,
       row.text !== '' ? h(CopyTextButton, { text: copyText, className: 'dsb-dsh-act-btn' }) : null) : null)
   }
-  const anchor = (pendingSteering || pendingClaimed) ? {} : messageAnchor(sessionId, row.turn, 'prompt', sessionEventMessageId(row.seq))
+  const anchor = (pendingSteering || pendingClaimed || row.source === 'moss-live-host') ? {} : messageAnchor(sessionId, row.turn, 'prompt', sessionEventMessageId(row.seq))
   return h('div', {
     ref: container,
     className: 'bt-umsg',
@@ -1331,7 +1333,7 @@ const AssistantRow = memo(function AssistantRow({
   const selfId = bot?.id ?? sessionId
   const flat = layoutOf(roster.prefs) === 'flat'
   const reactionId = useMemo(
-    () => (row.streaming ? null : botReactionIdentity({
+    () => (row.streaming || row.source === 'moss-live-host' ? null : botReactionIdentity({
       partSessionId: sessionId,
       sessionId,
       roster,
@@ -1340,7 +1342,7 @@ const AssistantRow = memo(function AssistantRow({
       step: row.step,
       time: row.time,
     })),
-    [row.streaming, sessionId, roster, row.seq, row.turn, row.step, row.time],
+    [row.streaming, row.source, sessionId, roster, row.seq, row.turn, row.step, row.time],
   )
   const msgKey = reactionId?.key
   const legacyMsgKeys = reactionId?.legacy
@@ -1445,7 +1447,8 @@ const AssistantRow = memo(function AssistantRow({
       selfId,
       actions,
       streaming: row.streaming,
-      sessionId,
+      sessionId: row.source === 'moss-live-host' ? undefined : sessionId,
+      anchor: row.source !== 'moss-live-host',
       turn: row.turn,
       messageId: sessionEventMessageId(row.seq),
       msgKey,
@@ -1715,6 +1718,7 @@ function renderTranscriptRows({
 
     const renderDefault = () => {
       switch (row.kind) {
+        case 'moss-live': return row.render({ row, UserRow, AssistantRow, sessionId, roster, mentionBots, actions, lang, openSessionFile, revealSessionFolder, bot, useUi, translate: t })
         case 'user': return h(UserRow, { row, sessionId, parent, mode, ancestors, roster, mentionBots, actions, lang, classic, onOpenFile: openSessionFile, onRevealFolder: revealSessionFolder })
         case 'answer': return h(AnsweredReply, { node: { data: row.data } })
         case 'assistant': {
@@ -1999,7 +2003,20 @@ export function SessionTranscript({
   // a switch re-renders them in the new language, and a stream chunk never changes it.
   const lang = useUiLanguage()
   const hasChatNodeSlot = useSlotEntries(registry, CHAT_NODE_SLOT).length > 0
-  const rowParts = useMemo(() => buildSessionRowParts(log, { roster, sessionId, classic }), [log, roster, sessionId, classic])
+  const nativeRowParts = useMemo(() => buildSessionRowParts(log, { roster, sessionId, classic }), [log, roster, sessionId, classic])
+  const [voiceState, setVoiceState] = useState(null)
+  useEffect(() => {
+    if (classic || parent || !bot?.id) return undefined
+    let cancelled = false, reader
+    void loadMossLiveHistory().then(({ watchMossLiveHistory, mergeMossLiveDisplayRows, renderMossLiveHistoryRow }) => {
+      if (cancelled) return
+      reader = watchMossLiveHistory({ botId: bot.id,
+        onChange: state => { if (!cancelled) setVoiceState({ ...state, rows: state.rows.map(row => ({ ...row, render: renderMossLiveHistoryRow })), botId: bot.id, merge: mergeMossLiveDisplayRows, loadMore: () => reader?.refresh() }) } })
+    }).catch(() => { if (!cancelled) setVoiceState({ ...EMPTY_VOICE_HISTORY, botId: bot.id, error: true }) })
+    return () => { cancelled = true; reader?.close() }
+  }, [bot?.id, classic, parent])
+  const voiceHistory = !classic && !parent && voiceState && voiceState.botId === bot?.id ? voiceState : EMPTY_VOICE_HISTORY
+  const rowParts = useMemo(() => voiceHistory.rows.length ? { ...nativeRowParts, committed: voiceHistory.merge(nativeRowParts.committed, voiceHistory.rows) } : nativeRowParts, [nativeRowParts, voiceHistory.rows])
   const totalCommitted = rowParts.committed.length
 
   // True bidirectional windowed virtualization for long Bot transcripts (#3002):
@@ -2529,7 +2546,7 @@ export function SessionTranscript({
     if (classic || !sessionId || typeof actions?.noteTurnTime !== 'function') return
     for (const row of rowParts.committed) {
       if (row.kind === 'part-start' || row.kind === 'compaction' || row.kind === 'turn-tail') continue
-      if (Number.isFinite(row.time)) actions.noteTurnTime(sessionId, row.turn ?? row.key, 'first', row.time)
+      if (row.source !== 'moss-live-host' && Number.isFinite(row.time)) actions.noteTurnTime(sessionId, row.turn ?? row.key, 'first', row.time)
     }
   }, [classic, sessionId, rowParts.committed, actions])
   const tailReplyRef = useRef({ sessionId: null, maxSeq: null, reloadEpoch: 0 })
@@ -2664,6 +2681,8 @@ export function SessionTranscript({
   }) : null
 
   return [
+    ...(voiceHistory.limited ? [h('p', { key: 'voice-history-limit', className: 'bt-note' }, t('More voice history is available but exceeds this view’s display limit.'))]
+      : voiceHistory.more || voiceHistory.error ? [h('button', { key: 'voice-history-more', type: 'button', className: 'bt-soft bt-soft-sm', disabled: voiceHistory.loading, onClick: voiceHistory.loadMore }, t(voiceHistory.error ? 'Retry voice history' : 'Load more voice history'))] : []),
     ...(showTopEarlierParts ? [h(EarlierParts, { key: `earlier-parts:${bot?.id ?? sessionId}`, ...earlierPartsProps })] : []),
     ...projected,
     ...(feedbackDialog ? [feedbackDialog] : []),

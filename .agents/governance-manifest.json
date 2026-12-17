@@ -1,0 +1,16 @@
+{
+  "files": {
+    ".agents/skills/collaborative-development-brief/SKILL.md": "6fc96f35f210ad5809a77892c5a9c4abdaeb32ee3594946ae6e636b09e677fac",
+    ".agents/skills/collaborative-development-brief/templates/proposal.md": "ddc6f5a6f9ff99ea04327cdff99bd5124cd5971a87e7b9509455be229f1bcfaf",
+    ".agents/skills/module-evolution/SKILL.md": "4a6c0afb77893ad7398b0e814c15b0eef7a0dab70678bcf0a5a148021b06a0c7",
+    ".agents/skills/module-evolution/agents/openai.yaml": "2695957af85ea168562fb6c5e2c005bcd9ea64622eac88192ff1c6bd03f9b0cc",
+    ".agents/skills/module-evolution/scripts/check_memory.py": "8b26fb4efb7a3d0d02e46b7893e9ec4cce9aa4d1b2c0859896198c3968fc2060",
+    ".agents/skills/module-evolution/scripts/test_check_memory.py": "c850343c7e09a0090799582885874732544e1afd331e9de65cd6c0537a145782",
+    ".agents/skills/module-evolution/templates/decision.md": "8b2e3e27e1b1a7a388826a6f71f042499c26f3d20b9cddb5994dec3419574d10",
+    "docs/AGENT_GOVERNANCE.md": "4f50b9ad760917680a3514f28e588e616caad127c4693c7156e825e784423c33",
+    "docs/DOCUMENTATION_GOVERNANCE.md": "a574efebe4b8dc4444f2849e24f2801c18dc8a474710a230a3095ba962f5d119"
+  },
+  "schema": 1,
+  "upstream": "https://github.com/D1822787566/project_managment_agent",
+  "version": "0.1.0"
+}

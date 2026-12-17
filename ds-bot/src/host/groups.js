@@ -9370,7 +9370,7 @@ export function install(rt) {
       view: { type: 'string', enum: ['overview', 'browse', 'tools'], description: '"overview": catalog of parts (counts, notes), background tasks, and groups; "browse": paginate sequentially through a part; "tools": search or list past tool calls and outputs' },
       query: { type: 'string', description: 'Words to look for, separated by spaces. Matches all words first, then best partial matches. Omit to read latest messages or list filtered tool calls' },
       scope: { type: 'string', enum: ['messages', 'tools', 'all'], description: 'What `query` searches: "messages" (default), "tools" (tool names, args, file paths, and outputs), or "all" (both)' },
-      around: { type: 'string', description: 'An anchor from an earlier result, such as "part 2 #1234": shows that message in full and nearby messages; also pins `call_id` pagination' },
+      around: { type: 'string', description: 'An anchor from an earlier result, such as "part 2 #1234" or a `voice` anchor: shows that message in full and nearby messages; also pins `call_id` pagination' },
       part: { type: 'integer', description: 'Part number: alone shows that part\'s closing handoff note; combined with `query`, `view`, `before_seq`/`after_seq`, `tool`, `file`, or `only_errors` restricts the query to that part' },
       before_seq: { type: 'integer', description: 'Paginate backwards through a part: read messages before this seq (oldest first)' },
       after_seq: { type: 'integer', description: 'Paginate forwards through a part: read messages after this seq (oldest first); pass -1 to start from the beginning of a part' },
@@ -9397,7 +9397,7 @@ export function install(rt) {
       const view = typeof args.view === 'string' ? args.view.trim().toLowerCase() : ''
       const scope = typeof args.scope === 'string' ? args.scope.trim().toLowerCase() : ''
       const query = String(args.query ?? '').trim().slice(0, 160)
-      const around = String(args.around ?? '').trim().slice(0, 40)
+      const around = String(args.around ?? '').trim().slice(0, 8192)
       const callId = String(args.call_id ?? '').trim().slice(0, 120)
       const toolFilter = String(args.tool ?? '').trim().slice(0, 80)
       const fileFilter = String(args.file ?? '').trim().slice(0, 160)
@@ -9475,6 +9475,20 @@ export function install(rt) {
         : '')
       const partsNote = parts.length > 1 ? `\n\n${scopeLabel} has ${parts.length} parts: ${rt.partIndex(parts)}. Call read_own_chat with part N for the note that closed an earlier part, view "overview" for counts and tasks, or words/filters to search all parts.` : ''
       const scopeOpts = { askingId: askingSession, roomId: targetRoomId, taskId: targetTaskId }
+      const privateVoice = targetRoomId === undefined && targetTaskId === undefined && taskOwner === undefined
+      const voiceSessions = number === undefined ? parts.map(part => part.sessionId)
+        : parts[number - 1] === undefined ? [] : [parts[number - 1].sessionId]
+      const voiceQuery = (options = {}) => privateVoice && typeof rt.mossLiveChatQuery === 'function'
+        ? rt.mossLiveChatQuery(botId, { chatSessionIds: voiceSessions, ...options }) : { lines: [] }
+      const withVoice = (native, voice, maximum = limit ?? 20) => {
+        if (!voice.lines.length) return null
+        const voiceCount = Math.min(voice.lines.length, native.length ? Math.max(1, Math.floor(maximum / 2)) : maximum)
+        const nativeCount = Math.min(native.length, maximum - voiceCount)
+        const sections = []
+        if (nativeCount > 0) sections.push(`DSH saved messages (oldest first):\n${native.slice(-nativeCount).join('\n')}`)
+        sections.push(`MOSS Live voice history (${voice.every === false ? 'best partial matches, ' : ''}oldest first; independent voice anchors):\n${voice.lines.slice(-voiceCount).join('\n')}`)
+        return sections.join('\n\n')
+      }
       const extraHint = [
         targetRoomId !== undefined ? `, group: ${JSON.stringify(targetRoom.name)}` : '',
         targetTaskId !== undefined ? `, task: ${JSON.stringify(targetTaskId)}` : '',
@@ -9552,6 +9566,12 @@ export function install(rt) {
 
       // 4) Around an anchor (or paginated continuation of a long message via offset).
       if (query === '' && around !== '') {
+        if (around.startsWith('voice ')) {
+          const found = voiceQuery({ around, offset })
+          if (found.error) return found.error
+          if (!found.lines.length) return `No saved voice message at this anchor in ${scopeLabel.toLowerCase()}.`
+          return `${scopeLabel}, MOSS Live voice history around ${around} (oldest first):\n${found.lines.join('\n')}${partsNote}`
+        }
         const found = await rt.aroundOwnChat(botId, around, askingSession, { roomId: targetRoomId, taskId: targetTaskId, offset })
         const warn = warnSuffix(found.failedParts)
         if (found.error) return `${found.error}${warn}${partsNote}`
@@ -9591,20 +9611,25 @@ export function install(rt) {
         const hasCapNotice = msgRes.lines.at(-1) === CAP_NOTICE
         let msgLines = hasCapNotice ? msgRes.lines.slice(0, -1) : msgRes.lines
         let toolLines = toolRes.lines
-        if (msgLines.length + toolLines.length > totalLimit) {
-          const baseMsgQuota = totalLimit === 1 ? 1 : Math.ceil(totalLimit / 2)
-          const baseToolQuota = totalLimit - baseMsgQuota
+        const voice = voiceQuery({ query: effectiveQuery, limit: totalLimit })
+        const voiceQuota = voice.lines.length > 0 ? Math.min(voice.lines.length,
+          msgLines.length + toolLines.length > 0 ? Math.max(1, Math.floor(totalLimit / 3)) : totalLimit) : 0
+        const nativeLimit = totalLimit - voiceQuota
+        if (msgLines.length + toolLines.length > nativeLimit) {
+          const baseMsgQuota = Math.ceil(nativeLimit / 2)
+          const baseToolQuota = nativeLimit - baseMsgQuota
           const msgKeep = Math.min(msgLines.length, baseMsgQuota + Math.max(0, baseToolQuota - toolLines.length))
-          const toolKeep = Math.min(toolLines.length, totalLimit - msgKeep)
+          const toolKeep = Math.min(toolLines.length, nativeLimit - msgKeep)
           msgLines = msgKeep > 0 ? msgLines.slice(-msgKeep) : []
           toolLines = toolKeep > 0 ? toolLines.slice(-toolKeep) : []
         }
-        if (msgLines.length === 0 && toolLines.length === 0) {
+        if (msgLines.length === 0 && toolLines.length === 0 && voiceQuota === 0) {
           return `Nothing in ${scopeLabel.toLowerCase()} matched${desc ? ` ${desc}` : ''}.${hasCapNotice ? `\n${CAP_NOTICE}` : ''}${warn}${partsNote}`
         }
         const sections = []
         if (msgLines.length > 0) sections.push(`Messages (${msgRes.every ? 'exact' : 'partial'}, oldest first):\n${msgLines.join('\n')}${hasCapNotice ? `\n${CAP_NOTICE}` : ''}`)
         if (toolLines.length > 0) sections.push(`Tool calls (oldest first; pass call_id and around to read the matching output):\n${toolLines.join('\n')}`)
+        if (voiceQuota > 0) sections.push(`MOSS Live voice history (${voice.every === false ? 'best partial matches, ' : ''}oldest first; independent voice anchors):\n${voice.lines.slice(-voiceQuota).join('\n')}`)
         return `${scopeLabel}, combined search${desc ? ` for ${desc}` : ''}:\n\n${sections.join('\n\n')}${warn}${partsNote}`
       }
 
@@ -9632,6 +9657,8 @@ export function install(rt) {
         const failedParts = []
         const lines = await rt.latestOwnChat(botId, { ...scopeOpts, ...(limit !== undefined ? { limit } : {}), failedParts })
         const warn = warnSuffix(failedParts)
+        const merged = withVoice(lines, voiceQuery({ limit: limit ?? 20 }))
+        if (merged !== null) return `${scopeLabel}:\n\n${merged}${warn}${partsNote}`
         return lines.length === 0 ? `${scopeLabel} is empty.${warn}${partsNote}` : `${scopeLabel} (oldest first):\n${lines.join('\n')}${warn}${partsNote}`
       }
 
@@ -9639,6 +9666,8 @@ export function install(rt) {
       const { lines, every, error: partError, failedParts } = await rt.searchOwnChat(botId, query, { ...scopeOpts, partNumber: number, ...(limit !== undefined ? { limit } : {}) })
       const warn = warnSuffix(failedParts)
       if (partError) return `${partError}${warn}${partsNote}`
+      const merged = withVoice(lines, voiceQuery({ query, limit: limit ?? 20 }))
+      if (merged !== null) return `${scopeLabel}, messages mentioning "${query}":\n\n${merged}${warn}${partsNote}`
       if (lines.length === 0) {
         let toolHint = ''
         if (scope !== 'messages') {

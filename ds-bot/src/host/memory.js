@@ -135,7 +135,9 @@ export function install(rt) {
       memoryAdd: async () => { throw new Error('Memory is turned off on this host') },
       memoryNews: () => ({}),
       memoryReviews: () => 0,
+      scheduleMossLiveReview: async () => {},
       learningMemoryLines: async () => [],
+      mossLiveReadMemory: async () => ({ entries: [], text: '', truncated: false }),
     })
     return
   }
@@ -147,6 +149,12 @@ export function install(rt) {
   const tornPath = join(root, 'journal.torn')
   const dayFormat = new Intl.DateTimeFormat('en-CA', { ...(config.timeZone ? { timeZone: config.timeZone } : {}), year: 'numeric', month: '2-digit', day: '2-digit' })
   const today = () => dayFormat.format(Date.now())
+  const sourceCurrent = entry => {
+    const source = entry.meta?.source
+    if (typeof source !== 'string' || (!source.startsWith('voice ') && !source.startsWith('voice-evidence:'))) return true
+    try { return rt.mossLiveMemorySourceCurrent?.(source) === true } catch { return false }
+  }
+  const effective = (entry, day = today()) => !isExpired(entry, day) && sourceCurrent(entry)
 
   // Ids are Session ids; anything else becomes a hash, so no id can leave the folder.
   const safeId = id => (/^[\w-]{1,128}$/.test(id) ? id : createHash('sha256').update(String(id)).digest('hex').slice(0, 32))
@@ -244,6 +252,10 @@ export function install(rt) {
       return { topic, file, path, content, ...parseMemory(content) }
     })
   }
+  const reviewFingerprint = (scope, files = loadScope(scope)) => JSON.stringify([
+    files.map(file => [file.path, file.content, revisionOf(file.path)]),
+    revisionOf(journalFor(scopeKey(scope)).path),
+  ])
   // Recall runs on every step, and a Bot may search on every turn, so each file is kept
   // parsed and tokenized until it changes. The file is looked at before it is read: a
   // write in between is read again on the next call instead of being kept under the old
@@ -439,7 +451,7 @@ export function install(rt) {
     if (anchor !== stop) dirs.add(anchor)
   }
 
-  async function writeText(path, text, check, lease) {
+  async function writeText(path, text, check, lease, atomic = false) {
     const useLease = leaseAware()
     const activeLease = lease !== undefined ? lease : captureWriteLease('memory')
     const fence = () => {
@@ -456,7 +468,7 @@ export function install(rt) {
     try {
       await writeFileFlushed(temp, text, 'utf8')
       fence()
-      await replaceFile(temp, path, fence, { sync: useLease })
+      await replaceFile(temp, path, fence, { sync: useLease || atomic })
       missingSnapshots.delete(path)
     } catch (error) {
       await unlink(temp).catch(() => {})
@@ -1179,7 +1191,7 @@ export function install(rt) {
     return changes
   }
 
-  async function publish({ op, scope, steps, row, signal, pin }) {
+  async function publish({ op, scope, steps, row, signal, pin, commitGuard }) {
     const lease = captureWriteLease('memory')
     const roomId = scope.startsWith('group:') ? scope.slice(6) : roomIdOf(row.session)
     if (roomId !== undefined) {
@@ -1213,10 +1225,13 @@ export function install(rt) {
     const pendingFile = pendingPath(root)
     const pendingDir = resolve(dirname(pendingFile))
     const pendingParent = dirname(pendingDir)
-    const pendingCreated = await writeText(pendingFile, text, signal === undefined ? undefined : () => {
-      signal.throwIfAborted()
-      if (!reviewOn()) throw new DOMException('Automatic memory review is off', 'AbortError')
-    }, lease)
+    const pendingCreated = await writeText(pendingFile, text, signal === undefined && commitGuard === undefined ? undefined : () => {
+      if (signal !== undefined) {
+        signal.throwIfAborted()
+        if (!reviewOn()) throw new DOMException('Automatic memory review is off', 'AbortError')
+      }
+      commitGuard?.()
+    }, lease, commitGuard !== undefined)
     const pendingDirs = new Set()
     collectMemoryDirs(pendingDirs, pendingDir)
     if (pendingParent !== pendingDir) pendingDirs.add(pendingParent)
@@ -1232,6 +1247,7 @@ export function install(rt) {
       assertWriteLease(lease, 'memory')
       await unlink(pendingFile).catch(error => { if (error?.code !== 'ENOENT') throw error })
       await syncDir(pendingDir)
+      commitGuard?.committed?.()
     } catch (error) {
       rt.warn('ds-bot: memory change %s is pending: %s', id, error)
       throw error
@@ -1530,7 +1546,7 @@ export function install(rt) {
     return { written, room, steps: [...steps, ...room.steps] }
   }
 
-  async function addEntryNow({ scope, topic, text, meta, actor, label, moving = false, signal }) {
+  async function addEntryNow({ scope, topic, text, meta, actor, label, moving = false, signal, commitGuard }) {
     writable(scope, actor)
     await checkGroupMemoryWrite(scope, [topic, text])
     const files = await loadScopeAsync(scope)
@@ -1563,7 +1579,7 @@ export function install(rt) {
     const fresh = target === undefined
     if (fresh) target = { topic: name, file: `${name}.md`, path: join(dirOf(scope), `${name}.md`), content: '', ...parseMemory(`# ${name}\n`) }
     const { written, room, steps } = insertWithRoom(files, scope, target, line)
-    await publish({ op: 'add', scope: scopeKey(scope), steps, row: { op: 'add', scope: scopeKey(scope), file: target.file, ...actorOf(actor), after: line, ...movedRow(room) }, signal })
+    await publish({ op: 'add', scope: scopeKey(scope), steps, row: { op: 'add', scope: scopeKey(scope), file: target.file, ...actorOf(actor), after: line, ...movedRow(room) }, signal, commitGuard })
     noteNews(scope, actor, 'add', line)
     const where = target === main ? MAIN : fresh ? `the new topic [[${name}]], linked from MEMORY.md` : `topic [[${name}]]`
     const after = target === main ? room.lines : written
@@ -1600,7 +1616,7 @@ export function install(rt) {
   }
 
   // The entry keeps its place; `topic` only narrows where to look.
-  function replaceEntry({ scope, topic, match, text, meta, actor, label, topicOnly = false, signal, select }) {
+  function replaceEntry({ scope, topic, match, text, meta, actor, label, topicOnly = false, signal, select, commitGuard }) {
     return queued(async () => {
       await recoverPending()
       writable(scope, actor)
@@ -1647,13 +1663,14 @@ export function install(rt) {
         steps: [writeStep(old.file.path, joinLines(room.lines)), ...room.steps],
         row: { op: 'replace', scope: scopeKey(scope), file: old.file.file, ...actorOf(actor), before, after: line, ...movedRow(room) },
         signal,
+        commitGuard,
       })
       noteNews(scope, actor, 'replace', line)
       return { changed: true, file: old.file, message: `Updated in ${label} (${fileName(old.file)}): "${old.text}" is now "${text}".${movedNote(room)}` }
     })
   }
 
-  function removeEntry({ scope, topic, match, actor, label, topicOnly = false, signal, select }) {
+  function removeEntry({ scope, topic, match, actor, label, topicOnly = false, signal, select, commitGuard }) {
     return queued(async () => {
       await recoverPending()
       writable(scope, actor)
@@ -1662,11 +1679,11 @@ export function install(rt) {
       if (topicOnly && old.file.topic === undefined) {
         throw Object.assign(new Error('Removing a team entry that every conversation reads requires always: true. Pass always: true only if you intend to delete an always-loaded entry from team MEMORY.md.'), { code: DENIED })
       }
-      return removeEntryNow({ scope, files, old, actor, label, signal })
+      return removeEntryNow({ scope, files, old, actor, label, signal, commitGuard })
     })
   }
 
-  async function removeEntryNow({ scope, files, old, actor, label, signal }) {
+  async function removeEntryNow({ scope, files, old, actor, label, signal, commitGuard }) {
     const before = old.file.lines[old.line]
     const lines = old.file.lines.filter((_line, index) => index !== old.line)
     // A topic left with nothing but its title (or `> about` note) goes, and so does its link.
@@ -1685,6 +1702,7 @@ export function install(rt) {
       steps,
       row: { op: 'remove', scope: scopeKey(scope), file: old.file.file, ...actorOf(actor), before, ...(empty ? { removedTopic: true } : {}) },
       signal,
+      commitGuard,
     })
     noteNews(scope, actor, 'remove', before)
     return { changed: true, file: old.file, message: `Removed from ${label} (${fileName(old.file)}): "${old.text}", all of it, so save again with bot_remember any part that is still true. The change log keeps a copy.${empty ? ` The topic [[${old.file.topic}]] was empty, so it is gone too.` : ''}` }
@@ -1695,7 +1713,7 @@ export function install(rt) {
     const bot = rt.botOf(botId)
     const sessions = [botId, rt.chatOf(botId), ...(bot?.segments ?? []).map(segment => segment.sessionId), ...(bot?.tasks ?? []).map(task => task.sessionId), ...openSessions(bot), ...rt.groupSessionsOf(botId)].filter(Boolean)
     for (const sessionId of sessions) renewMemory(sessionId)
-    forgetBotReview?.(sessions)
+    forgetBotReview?.(sessions, botId)
     forgetTidyScope?.(scopeKey(ownScope(botId)))
     const dir = dirOf(ownScope(botId))
     summaries.delete(botId)
@@ -1805,7 +1823,7 @@ export function install(rt) {
   const OMITTED_ENTRIES_MARK = 'more entries are saved here; bot_recall finds them.'
   function shownEntries(file, topics, budget) {
     const day = today()
-    const entries = file.entries.filter(entry => !isExpired(entry, day))
+    const entries = file.entries.filter(entry => effective(entry, day))
     const omitted = count => `(${count} ${OMITTED_ENTRIES_MARK})`
     const omittedTopics = count => `(${count} more ${count === 1 ? 'topic is' : 'topics are'} saved here; call bot_recall with no arguments to list them.)`
     if (budget === undefined) {
@@ -2381,6 +2399,9 @@ export function install(rt) {
     const roomId = roomIdOf(agent.id)
     const bot = rt.botOf(rt.selfOf(agent.id))
     if (bot === undefined) return decision
+    if (typeof rt.mossLiveHistoryPage === 'function') {
+      try { await rt.mossLiveHistoryPage(bot.id, { afterSeq: 0, limit: 1 }) } catch { /* evidence remains unavailable */ }
+    }
     if (roomId !== undefined) {
       await rt.loadSecrets?.()
       if (rt.groupVaultUnavailable?.()) {
@@ -2413,6 +2434,9 @@ export function install(rt) {
           historyOf,
         })
     if (update !== undefined) front.push(update)
+    const retraction = ownUnavailable ? undefined
+      : await voiceRetractionAsync(bot, [...historyOf(), ...decision.messages, ...front]).catch(() => undefined)
+    if (retraction !== undefined) front.push(retraction)
     const recalled = await autoRecallAsync(agent, bot, member ? roomId : undefined, decision, front, historyOf)
     if (recalled !== undefined) front.push(recalled)
     if (roomId !== undefined) {
@@ -2420,6 +2444,35 @@ export function install(rt) {
     }
     return front.length === 0 ? decision : { ...decision, messages: [...front, ...decision.messages] }
   })
+
+  async function voiceRetractionAsync(bot, history) {
+    if (typeof rt.mossLiveMemorySourceCurrent !== 'function') return undefined
+    const files = await settled(() => loadScopeAsync(ownScope(bot.id)))
+    const entries = allEntries(files).filter(entry => !isExpired(entry, today())
+      && (entry.meta?.source?.startsWith('voice ') || entry.meta?.source?.startsWith('voice-evidence:')))
+    if (entries.length === 0) return undefined
+    const seen = new Map()
+    for (const message of history) {
+      for (const key of message.source?.invalidVoiceSources ?? []) seen.set(key, false)
+      for (const key of message.source?.confirmedVoiceSources ?? []) seen.set(key, true)
+    }
+    const selected = []
+    let used = 0
+    for (const entry of entries) {
+      const key = createHash('sha256').update(JSON.stringify([entry.meta.source, entry.text])).digest('hex')
+      const current = sourceCurrent(entry)
+      if ((current && seen.get(key) !== false) || seen.get(key) === current
+        || selected.length >= UPDATE_ROWS_MAX || used + entry.text.length > UPDATE_TEXT_MAX) continue
+      selected.push({ entry, key, current }); used += entry.text.length
+    }
+    if (selected.length === 0) return undefined
+    const text = [UPDATE_HEADING,
+      'Voice-derived memory evidence changed. Unconfirmed entries below are not established facts: do not rely on them until their evidence is confirmed or the review corrects them. Confirmed entries match the durable transcript again. Earlier frozen context has not been rewritten.',
+      ...selected.map(({ entry, current }) => `- ${current ? 'Confirmed again' : 'Unconfirmed'}: ${entry.text}`)].join('\n')
+    return createUserMessage({ content: [{ type: 'text', text }], source: { kind: MEMORY_UPDATE_SOURCE,
+      invalidVoiceSources: selected.filter(row => !row.current).map(({ key }) => key),
+      confirmedVoiceSources: selected.filter(row => row.current).map(({ key }) => key), sections: [{ name: MEMORY_UPDATE_SOURCE, text }] } })
+  }
 
   // Topic entries (plus any MEMORY.md entries omitted by the 2% prompt cap) that share
   // enough with what was just said, once per conversation part. Off when the user turns it off.
@@ -2529,7 +2582,7 @@ export function install(rt) {
       return undefined
     }
     const day = today()
-    const open = candidates.filter(entry => !isExpired(entry, day) && !shown.has(entryId(entry)))
+    const open = candidates.filter(entry => effective(entry, day) && !shown.has(entryId(entry)))
     const picked = []
     let used = 0
     for (const { entry } of pickRecalled(rankEntries(open, query), AUTO_RECALL_MAX, query)) {
@@ -2822,7 +2875,7 @@ export function install(rt) {
       const after = rowEntry(change.after)
       const day = today()
       const old = isExpired(before, day) ? '' : before.text
-      const next = isExpired(after, day) ? '' : after.text
+      const next = effective(after, day) ? after.text : ''
       if (old === next) return []
       const op = old === '' ? 'add' : next === '' ? 'remove' : 'replace'
       return [{ ...row, op, before: old, after: next }]
@@ -3072,7 +3125,9 @@ export function install(rt) {
           const also = others.length > 0
             ? `\n\n(Also found topic [[${topic}]] in ${others.map(item => `${item.label} (scope "${scopeArg(item)}")`).join(', ')}.)`
             : ''
-          return project(`Topic [[${topic}]] in ${primary.label} (${sizeNote(primary.file, primary.scope)}):\n${primary.file.content.trim() || '(empty)'}${also}`)
+          const pendingLines = new Set(primary.file.entries.filter(entry => !sourceCurrent(entry)).map(entry => entry.line))
+          const visible = primary.file.lines.filter((_line, index) => !pendingLines.has(index)).join('\n')
+          return project(`Topic [[${topic}]] in ${primary.label} (${sizeNote(primary.file, primary.scope)}):\n${visible.trim() || '(empty)'}${also}`)
         }
         const known = loaded.flatMap(({ tag, files }) => files.filter(file => file.topic).map(file => `[[${file.topic}]] (${tag})`))
         return project(`No topic [[${String(args.topic).slice(0, 60)}]] there. Topics: ${known.join(', ') || 'none yet'}.`)
@@ -3085,7 +3140,7 @@ export function install(rt) {
           const [main, ...topics] = files
           return [
             `${capital(label)}: ${MAIN} has ${main.entries.length} entries (${sizeNote(main, scope)})${topics.length > 0 ? `; topics ${topics.map(file => `[[${file.topic}]] (${file.entries.length})`).join(', ')}` : '; no topics'}.`,
-            ...main.entries.map(entry => formatRecallLine(tag, main, entry)),
+            ...main.entries.filter(sourceCurrent).map(entry => formatRecallLine(tag, main, entry)),
           ].join('\n')
         }).join('\n\n'))
       }
@@ -3100,7 +3155,7 @@ export function install(rt) {
         for (const run of word.match(/[\u4e00-\u9fff]{2,}/g) ?? []) for (let at = 0; at + 1 < run.length; at += 1) parts.add(run.slice(at, at + 2))
         return { word, terms: [...new Set([word, ...parts])] }
       })
-      const allLoaded = loaded.flatMap(({ tag, entries }) => entries.map(entry => ({ entry, tag })))
+      const allLoaded = loaded.flatMap(({ tag, entries }) => entries.filter(sourceCurrent).map(entry => ({ entry, tag })))
       const scores = new Map(rankEntries(allLoaded.map(item => item.entry), query).map(hit => [hit.entry, hit.score]))
       const scored = allLoaded.map(({ entry, tag }) => {
         const hay = squash(`${entry.text} ${entry.file.topic ?? ''}`)
@@ -3279,7 +3334,7 @@ export function install(rt) {
     return undefined
   }
   const formatSummaryLine = entry => `- ${entry.file.topic ? `[[${entry.file.topic}]] ` : ''}${entry.text}`
-  const activeLinesFor = (files, day) => allEntries(files).filter(entry => !isExpired(entry, day)).map(formatSummaryLine)
+  const activeLinesFor = (files, day) => allEntries(files).filter(entry => effective(entry, day)).map(formatSummaryLine)
 
   async function panelBudget(keeper) {
     if (keeper !== undefined) await noteWindow(keeper).catch(() => {})
@@ -3291,9 +3346,9 @@ export function install(rt) {
   // Fits MEMORY.md first, then takes newest entries round-robin across topics so every
   // topic is represented inside the keeper's summary prompt budget.
   function boundedSummaryLines(files, budget, day) {
-    const main = allEntries(files.slice(0, 1)).filter(entry => !isExpired(entry, day))
+    const main = allEntries(files.slice(0, 1)).filter(entry => effective(entry, day))
     const topicBuckets = files.slice(1).map(file => file.entries
-      .filter(entry => !isExpired(entry, day))
+      .filter(entry => effective(entry, day))
       .map(entry => ({ ...entry, file }))
       .sort((a, b) => String(b.meta?.added ?? '').localeCompare(String(a.meta?.added ?? ''))))
       .filter(bucket => bucket.length > 0)
@@ -3332,8 +3387,8 @@ export function install(rt) {
     const main = []
     const topics = []
     for (const [tag, files] of loadedScopes) {
-      for (const entry of allEntries(files.slice(0, 1))) main.push({ ...entry, scope: tag })
-      for (const entry of allEntries(files.slice(1))) topics.push({ ...entry, scope: tag })
+      for (const entry of allEntries(files.slice(0, 1)).filter(sourceCurrent)) main.push({ ...entry, scope: tag })
+      for (const entry of allEntries(files.slice(1)).filter(sourceCurrent)) topics.push({ ...entry, scope: tag })
     }
     let used = main.reduce((sum, entry) => sum + entry.text.length, 0)
     const asked = wordsOf(question)
@@ -3944,7 +3999,7 @@ export function install(rt) {
     return await memoryView(panelBody(panel))
   }
 
-  const { memoryReviews, memoryReviewChanged, forgetBotReview, forgetGroupReview } = installReview(rt, { root, reviewOn, mainLimit, TEAM, ownScope, groupScope, keeperOf, writesTeam, labelOf, fileName, today, writeText, settled, loadScope, loadScopeAsync, addEntry, replaceEntry, removeEntry, entryProblem, secretEntry, reviewShot, languageNow, taskOwnerOf, groupMemoryMask })
+  const { memoryReviews, memoryReviewChanged, forgetBotReview, forgetGroupReview } = installReview(rt, { root, reviewOn, mainLimit, TEAM, ownScope, groupScope, keeperOf, writesTeam, labelOf, fileName, today, writeText, settled, loadScope, loadScopeAsync, addEntry, replaceEntry, removeEntry, entryProblem, secretEntry, reviewShot, languageNow, taskOwnerOf, groupMemoryMask, reviewFingerprint })
 
   const { tidyViewAsync, undoTidy, tidyNow, tidyTick, forgetScope: forgetTidyScope } = installTidy(rt, { TEAM, ownScope, groupScope, keeperOf, scopeKey, dirOf, today, queued, recoverPending, writable, settled, loadScope, loadScopeAsync, searchEntries, searchEntriesAsync, publish, writeStep, removeStep, appendStep, truncateStep, writeText, botShot, languageNow, allEntries, entryProblem, USER, changedSince, changedSinceAsync, noteWindow, windowUsable, groupMemoryMask, readdGuarded: readdGuardedAsync })
 
@@ -3986,6 +4041,9 @@ export function install(rt) {
 
   async function learningMemoryLines(botId, budget = 3_000) {
     if (budget <= 0 || rt.botOf(botId) === undefined) return []
+    if (typeof rt.mossLiveHistoryPage === 'function') {
+      try { await rt.mossLiveHistoryPage(botId, { afterSeq: 0, limit: 1 }) } catch { /* evidence remains unavailable */ }
+    }
     const day = today()
     const [ownMain, teamMain] = await Promise.all([
       sectionReadAsync(join(dirOf(ownScope(botId)), MAIN)),
@@ -3993,7 +4051,7 @@ export function install(rt) {
     ])
     const activeTexts = (read) => {
       if (read.failed !== undefined || read.text === '') return []
-      return parseMemory(read.text).entries.filter(entry => !isExpired(entry, day)).map(entry => entry.text)
+      return parseMemory(read.text).entries.filter(entry => effective(entry, day)).map(entry => entry.text)
     }
     const ownEntries = activeTexts(ownMain)
     const teamEntries = activeTexts(teamMain)
@@ -4019,8 +4077,39 @@ export function install(rt) {
     return [...ownFirst.taken, ...ownExtra.taken, ...teamFirst.taken]
   }
 
+  async function mossLiveReadMemory(botId, { query = '', limit = 20, budget = 4000 } = {}) {
+    await rt.load()
+    const empty = { entries: [], text: '', truncated: false }
+    const bot = rt.botOf(botId)
+    if (!bot) return empty
+    if (typeof query !== 'string' || [...query].length > 120 || !Number.isSafeInteger(limit) || limit < 1 || limit > 30
+      || !Number.isSafeInteger(budget) || budget < 0 || budget > 16000) throw Object.assign(new Error('Invalid memory read bounds'), { code: 'moss-live/invalid' })
+    if (typeof rt.mossLiveHistoryPage === 'function') {
+      try { await rt.mossLiveHistoryPage(botId, { afterSeq: 0, limit: 1 }) } catch { /* evidence remains unavailable */ }
+    }
+    const searched = query.trim() !== ''
+    const scopes = [ownScope(botId), TEAM]
+    const loaded = await settled(async () => Promise.all(scopes.map(async scope => ({ scope,
+      files: await loadScopeAsync(scope) }))))
+    if (rt.botOf(botId) !== bot) return empty
+    const day = today()
+    const candidates = loaded.flatMap(({ scope, files }) => allEntries(searched ? files : files.slice(0, 1))
+      .filter(entry => effective(entry, day)).map(entry => ({ ...entry, visibleScope: scope.kind === 'team' ? 'team' : 'own' })))
+    const ranked = searched ? rankEntries(candidates, query).map(hit => hit.entry) : candidates
+    const entries = []
+    let used = 0
+    for (const entry of ranked) {
+      const line = `- [${entry.visibleScope}] ${entry.text}`
+      const cost = line.length + (entries.length > 0 ? 1 : 0)
+      if (entries.length >= limit || used + cost > budget || !effective(entry, day)) continue
+      entries.push({ scope: entry.visibleScope, text: entry.text, source: entry.meta?.source ?? null })
+      used += cost
+    }
+    return { entries, text: entries.map(entry => `- [${entry.scope}] ${entry.text}`).join('\n'), truncated: entries.length < ranked.length }
+  }
+
   Object.assign(rt, {
-    memoryEnabled: true, renewMemory, freshMemoryView, archiveBotMemory, archiveGroupMemory, memoryEndpoint, memoryReviews, learningMemoryLines,
+    memoryEnabled: true, renewMemory, freshMemoryView, archiveBotMemory, archiveGroupMemory, memoryEndpoint, memoryReviews, learningMemoryLines, mossLiveReadMemory,
     memoryEdit: body => withMemoryProjection(body, () => memoryEdit(body)),
     memoryAdd: body => withMemoryProjection(body, () => memoryAdd(body)),
     hasGroupMemory: roomId => existsSync(dirOf(groupScope(roomId))) || existsSync(summaryPath(roomId)),

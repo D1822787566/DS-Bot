@@ -13,6 +13,9 @@ import { install as installParts } from '../src/host/parts.js'
 import { install as installPrompt } from '../src/host/prompt.js'
 import { redactor } from '../src/host/secrets.js'
 import { install as installStore } from '../src/host/store.js'
+import { install as installMossHistory } from '../src/host/moss-live-history.js'
+import { install as installMossChat } from '../src/host/moss-live-chat.js'
+import { install as installLedger } from '../src/host/ledger.js'
 
 function makeMockCtx() {
   const emitter = new EventEmitter()
@@ -47,6 +50,46 @@ function makeMockCtx() {
     },
   }
 }
+
+for (const fallback of [false, true]) test(`read_own_chat reads isolated native voice revisions with ${fallback ? 'log fallback' : 'SQLite'} and keeps scopes private`, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-voice-archive-')); const ctx = makeMockCtx()
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ version: 1, revision: 1,
+    bots: { b1: { id: 'b1', name: 'Voice', sessionId: 'dm', createdAt: 1, segments: [{ sessionId: 'past', endedAt: 2 }],
+      tasks: [{ id: 'task', title: 'Task', status: 'done', startedAt: 1, endedAt: 2, sessionId: 'task-chat', segments: [] }] },
+    b2: { id: 'b2', name: 'Other', sessionId: 'other', createdAt: 1, segments: [], tasks: [] } },
+    rooms: { r: { id: 'r', name: 'Room', named: true, members: ['b1'], mode: 'admin', admin: 'b1', sessions: { b1: 'room-chat' }, parts: [], messages: [] } }, exchanges: [], prefs: {} }))
+  ctx.sessionController = { async page() { return { records: [], hasMore: false, cursor: 0 } } }
+  const rt = { ctx, home, statePath: join(home, 'state.json'), config: {}, teamTools: [], roomProgress: new Map(), warn() {}, autoRoomName: () => 'Room',
+    pickRoom() { return { room: rt.state.rooms.r } } }
+  installStore(rt); installContextRuntime(rt); installLedger(rt); installChatIndex(rt); installParts(rt); installGroups(rt)
+  installMossHistory(rt); installMossChat(rt); await rt.load()
+  const h = rt.openMossLiveHistory({ botId: 'b1', chatSessionId: 'dm', callId: 'c'.repeat(80), config: { botId: 'b1', voiceId: 'voice' } })
+  const send = (action, data) => h.server({ action, data })
+  send('session_attached', { session_id: 'moss', memory_scope: 'session', delegation: 'client' })
+  send('voice_changed', { name: 'voice' }); send('session.updated', { error: '' })
+  send('media.configured', { error: '', playback: 'client', input_audio: { format: 'pcm16', sample_rate: 16000, channels: 1 }, output_audio: { format: 'pcm16', sample_rate: 48000, channels: 1 } })
+  send('input.transcript.done', { turn: 1, text: 'incorrect archive phrase' })
+  send('input.transcript.revised', { turn: 1, previous: 'incorrect archive phrase', text: `private voice archive ${'x'.repeat(5000)} end` })
+  await h.close()
+  if (fallback) { await ctx.dispose(); ctx.effect = () => {} }
+  const tool = rt.teamTools.find(item => item.name === 'read_own_chat'); const exec = { agent: { id: 'dm' } }
+  const search = await tool.execute({ query: 'private voice archive' }, exec)
+  assert.match(search, /MOSS Live voice history/); assert.match(search, /private voice archive/); assert.doesNotMatch(search, /incorrect archive phrase/)
+  const latest = await tool.execute({}, exec); assert.match(latest, /private voice archive/)
+  assert.match(await tool.execute({ query: 'private voice archive', scope: 'all' }, exec), /MOSS Live voice history/)
+  const anchor = rt.mossLiveChatQuery('b1', { query: 'private voice archive' }).rows[0].anchor
+  const around = await tool.execute({ around: anchor, offset: 4096 }, exec)
+  assert.match(around, /end/); assert.match(around, /4096–/)
+  assert.doesNotMatch(await tool.execute({ query: 'private voice archive' }, { agent: { id: 'other' } }), /MOSS Live voice history/)
+  assert.doesNotMatch(await tool.execute({ query: 'private voice archive', group: 'Room' }, exec), /MOSS Live voice history/)
+  assert.doesNotMatch(await tool.execute({ query: 'private voice archive', task: 'task' }, exec), /MOSS Live voice history/)
+  assert.doesNotMatch(await tool.execute({ query: 'private voice archive', part: 1 }, exec), /MOSS Live voice history/)
+  assert.match(await tool.execute({ query: 'private voice archive', part: 2 }, exec), /MOSS Live voice history/)
+  assert.doesNotMatch(await tool.execute({ around: anchor, group: 'Room' }, exec), /private voice archive/)
+  await tool.execute({ query: 'private voice archive' }, { agent: { id: 'room-chat' } })
+  assert.ok(rt.state.rooms.r.log.some(item => item.kind === 'lookup'), 'private lookups from a group remain visible to the group')
+})
 
 test('extractToolCallMeta normalizes file paths, summarizes args, and redacts secrets', () => {
   const redact = value => String(value).replace(/SUPER_SECRET_999/g, '[REDACTED]')

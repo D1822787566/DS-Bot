@@ -1622,6 +1622,11 @@ test('workspace-search time-slices inside a single wide directory without skippi
   const { rt } = createRuntime(workDir, { dshHome })
   t.after(() => rt.terminalDispose())
 
+  // Cursor correctness must not depend on how many filesystem calls fit into
+  // a wall-clock slice on the machine running the test.
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock++)
+
   const seen = []
   let batches = 0
   let searchId = ''

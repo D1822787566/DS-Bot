@@ -15,6 +15,10 @@ export { createTeamStore, readSavedPrefs, persistPrefs } from './store.js'
 export { createTeamPull, diffLiveRosterFields, collectRemovedChatIds, LIVE_ROSTER_FIELDS } from './pull.js'
 export { createSessionStore, createBus, appendTurnOutline, EMPTY_PENDING } from './sessions.js'
 export { createFeedController } from './feed.js'
+export const loadMossLiveHistory = () => import('../moss-live-history.js')
+export const loadMossLiveController = () => import('../moss-live-controller.js')
+export const loadMossLiveCallOwner = () => import('../moss-live-call-owner.js')
+export const loadMossLiveView = () => import('../moss-live-view.js')
 export {
   pendingFailedByChat,
   heldFailedUrls,

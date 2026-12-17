@@ -23,6 +23,7 @@ import {
   createBrowserController,
   createDraftFiles,
   createFeedController,
+  loadMossLiveController,
   createNavigationActions,
   createSessionStore,
   createSource,
@@ -786,6 +787,7 @@ export function createTeam({ onPluginsChange } = {}) {
       canReferenceChat: () => true,
       referenceChat: (sessionId, insertion) => chat.emit('reference-chat', { sessionId, insertion }),
       speech: () => (roster.getSnapshot().speech === true ? speechClient : undefined),
+      createMossLive: async (config, callbacks) => (await loadMossLiveController()).createMossLiveController(config, callbacks),
       voiceSetup: providerId => (roster.getSnapshot().speech === true && providerId !== undefined
         ? { prepare: () => requestPreparation(speechClient, providerId) }
         : null),

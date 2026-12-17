@@ -291,8 +291,12 @@ async function startHost({
 
   const readDiskState = () => JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))
 
+  let stopped = false
   const stop = async ({ keep = false } = {}) => {
+    // Restarted hosts share this root; an old host's after hook must not delete it.
+    if (stopped) return
     await ctx.dispose()
+    stopped = true
     if (!keep) rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
 
@@ -3120,7 +3124,7 @@ test('R3 P2-1 (#3770): runSwitch constructs state.switching selectively without 
 
     releaseCreate.resolve()
     await waitFor(() => !rt.isSwitchingPart('g-b1-1'), 3000, 'auto switch single failure settled')
-    await settle(30)
+    await waitFor(() => host.readDiskState().switching['g-b1-1']?.lastError !== undefined, 3000, 'auto switch failure persisted')
 
     const afterSw = host.readDiskState().switching['g-b1-1']
     assert.ok(afterSw !== undefined)
@@ -4988,15 +4992,12 @@ test('R6 P1-2 + P2-2 (#3770): rebindPendingContinuation fails closed without del
     rt.dispatchActivationTimeoutMs = 40
     rt.schedulerRetryInitialMs = 25
     let pageAttempts = 0
-    let secondPageEntered
     let releaseSecondPage
-    const secondPageStarted = new Promise((resolve) => { secondPageEntered = resolve })
     const secondPageGate = new Promise((resolve) => { releaseSecondPage = resolve })
     host.ctx.sessionController.page = async ({ address }) => {
       if (address.sessionId === 'g-b1-1') {
         pageAttempts += 1
         if (pageAttempts === 1) return new Promise(() => {})
-        secondPageEntered()
         await secondPageGate
       }
       return { records: [], hasMore: false }
@@ -5005,7 +5006,7 @@ test('R6 P1-2 + P2-2 (#3770): rebindPendingContinuation fails closed without del
     await rt.scanPendingDirectContinuations()
     // Scheduled retry must fire attempt #2 after attempt #1 times out, proving attempt #1 held
     // unverified (did NOT prematurely rebind to B) AND scheduled retry.
-    await secondPageStarted
+    await waitFor(() => pageAttempts >= 2, 3000, 'scheduled retry after delivery status timeout')
     assert.equal(host.agentOf('g-b1-2').calls.length, 0, 'transient queryDeliveryStatus timeout must hold unverified even when wasPreviouslyClaimedOnOld is false')
     assert.equal(db.getWork(work.workId).meta?.pendingDirectContinuations?.[0]?.sessionId, 'g-b1-1')
 

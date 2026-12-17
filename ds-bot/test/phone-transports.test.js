@@ -216,7 +216,10 @@ test('probeTailscale injects TERM=dumb for the CLI when the environment has no t
     },
     networkInterfacesFn: () => ({}),
   })
-  assert.equal(nullEnvSeen.PATH, process.env.PATH, 'env: null preserves process.env')
+  // Windows process.env is case-insensitive, but its copy retains the enumerated Path key.
+  const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH')
+  assert.equal(nullEnvSeen[pathKey], process.env[pathKey], 'env: null preserves the inherited PATH key and value')
+  assert.notEqual(nullEnvSeen, process.env, 'env: null still creates a copy')
   assert.ok(typeof nullEnvSeen.TERM === 'string' && nullEnvSeen.TERM.trim() !== '', 'env: null still guarantees TERM')
 
   // On win32, case-insensitive Term/term keys are deduplicated so neither duplicates nor
@@ -232,6 +235,7 @@ test('probeTailscale injects TERM=dumb for the CLI when the environment has no t
     networkInterfacesFn: () => ({}),
   })
   assert.equal(winKept.TERM, 'xterm-256color')
+  assert.equal(winKept.Path, 'C:\\Windows', 'win32 preserves the caller PATH key and value')
   assert.equal('Term' in winKept, false, 'win32 removes mixed-case duplicate Term key')
 
   let winBlank = null

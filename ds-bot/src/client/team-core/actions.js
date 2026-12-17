@@ -153,8 +153,11 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     },
     closeGroupActivity: () => ui.set(state => (state.groupActivity ? { ...state, groupActivity: null } : state)),
     openExchange: (a, b) => { if (a && b) ui.set(state => ({ ...state, exchange: [a, b] })) },
-    openVoice: (id) => { if (id) ui.set(state => ({ ...state, voice: id, menu: null })) },
-    closeVoice: () => { ui.set(state => (state.voice ? { ...state, voice: null } : state)) },
+    openVoice: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: null, menu: null })) },
+    openMossLive: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: 'moss-live', menu: null })) },
+    mossLiveStatus: id => call('speech-live-status', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
+    prepareMossLive: id => call('speech-live-prepare', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
+    closeVoice: () => { ui.set(state => (state.voice ? { ...state, voice: null, voiceMode: null } : state)) },
     toggleDetails: (id, force) => {
       ui.set((state) => {
         const snap = roster.getSnapshot()
@@ -1528,6 +1531,7 @@ export function assembleTeamActions({
     referenceChat: (sessionId, arg) => host.referenceChat?.(sessionId, arg),
 
     speech: () => host.speech?.(),
+    createMossLive: (config, callbacks) => host.createMossLive?.(config, callbacks),
     voiceSetup: providerId => host.voiceSetup?.(providerId) ?? null,
     closingReply: (sessionId, turn) => host.closingReply?.(sessionId, turn),
     turnFacts: sessionId => host.turnFacts?.(sessionId),

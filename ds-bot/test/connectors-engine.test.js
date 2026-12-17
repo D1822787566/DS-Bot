@@ -3,7 +3,7 @@
 // test process (fakes listen on 127.0.0.1 or answer in memory).
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -2522,6 +2522,18 @@ test('Google sign-in without an address still reaches the browser flow', async (
   assert.ok(new URL(view.pending[0].url).searchParams.get('redirect_uri').startsWith('http://127.0.0.1:'))
 })
 
+// listen(0) can allocate a port forbidden by fetch; callbacks test the local
+// HTTP listener, not the browser's restricted-port policy.
+async function getLoopbackCallback(url) {
+  const target = new URL(url)
+  assert.equal(target.protocol, 'http:')
+  assert.equal(target.hostname, '127.0.0.1')
+  const response = await new Promise((resolve, reject) => get(target, resolve).on('error', reject))
+  const chunks = []
+  for await (const chunk of response) chunks.push(chunk)
+  return new Response(Buffer.concat(chunks), { status: response.statusCode })
+}
+
 test('Google loopback catches a rejected sign-in callback instead of an unhandled rejection', async (t) => {
   const oldId = process.env.DS_BOT_GOOGLE_OAUTH_CLIENT_ID
   const oldSecret = process.env.DS_BOT_GOOGLE_OAUTH_CLIENT_SECRET
@@ -2543,7 +2555,7 @@ test('Google loopback catches a rejected sign-in callback instead of an unhandle
   await rt.load()
   const view = await rt.connectorEndpoint('mail-account-add', { address: addressAt('gmail.com'), google: true })
   const callback = new URL(view.pending[0].url).searchParams.get('redirect_uri')
-  await fetch(callback) // No code: googleCode rejects.
+  await getLoopbackCallback(callback) // No code: googleCode rejects.
   await new Promise(resolve => setImmediate(resolve))
   assert.ok((await rt.diagnostics.entries()).some(row => /mail Google sign-in failed/.test(row.text)))
 })
@@ -2577,7 +2589,7 @@ test('Google sign-in retries get a fresh URL and a success clears the pending ro
   const url = new URL(second.pending[0].url)
   const callback = new URL(url.searchParams.get('redirect_uri'))
   callback.search = `?code=C&state=WRONG`
-  const bad = await fetch(callback)
+  const bad = await getLoopbackCallback(callback)
   assert.equal(bad.status, 200)
   await new Promise(resolve => setImmediate(resolve))
   assert.ok((await rt.diagnostics.entries()).some(row => /not for this attempt/.test(row.text)))
@@ -2589,7 +2601,7 @@ test('Google sign-in retries get a fresh URL and a success clears the pending ro
     return saved
   })
   callback.search = `?code=C&state=${url.searchParams.get('state')}`
-  const [ok] = await Promise.all([fetch(callback), storedRefresh.promise])
+  const [ok] = await Promise.all([getLoopbackCallback(callback), storedRefresh.promise])
   assert.match(await ok.text(), /Signed in/)
   const view = await rt.connectorEndpoint('mail-rule-set', {})
   assert.ok(view.accounts.some(a => a.address === address), 'account never landed')

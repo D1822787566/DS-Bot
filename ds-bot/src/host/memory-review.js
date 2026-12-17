@@ -169,7 +169,7 @@ export function installReview(rt, memory) {
   const trustOf = (who, source) => {
     if (who !== 'user') return 'bot'
     const rpcId = typeof source?.rpcId === 'string' ? source.rpcId : ''
-    return rpcId.startsWith('im:') || rpcId.startsWith('api:') ? 'external' : 'owner'
+    return rpcId.startsWith('im:') || rpcId.startsWith('api:') || rpcId.startsWith('moss-live:') ? 'external' : 'owner'
   }
 
   // What one part says, newest first, with each line's trust beside it. This is
@@ -489,7 +489,7 @@ export function installReview(rt, memory) {
 
   // `home` is the memory the review keeps what it finds in: the keeper's own, or its
   // group's. `teamWrites` says whether the keeper may also write the team's.
-  async function applyReview({ keeper, name, home, numbered, changes, source, teamWrites, signal }) {
+  async function applyReview({ keeper, name, home, numbered, changes, source, teamWrites, signal, ownOnly = false, commitGuard }) {
     const actor = { id: keeper.id, name: keeper.name, auto: true }
     const done = []
     const counts = () => ({ kept: done.length, changed: done.filter(result => result.changed).length })
@@ -527,6 +527,7 @@ export function installReview(rt, memory) {
       const badTopic = op === 'add' && rawTopic !== '' && topic === undefined
       const problem = op === 'add' || op === 'edit' ? entryProblem(text) : undefined
       const leftOut =
+        ownOnly && (change.team === true || change.for !== undefined || change.group !== undefined || (op !== 'add' && target?.scope !== 'own')) ? 'voice review only writes this Bot’s own memory' :
         op !== 'add' && target === undefined ? `it names entry ${change?.entry}, which is not listed` :
         op !== 'add' && isPinned(target) ? 'it changes an entry the user pinned' :
         op !== 'add' && target.scope === 'team' && target.file.topic === undefined ? 'it changes what every Bot always reads, which only the user does' :
@@ -545,10 +546,11 @@ export function installReview(rt, memory) {
       // write queue is empty and the earlier changes are durable.
       if (beforeWrite !== undefined) await beforeWrite(change)
       try {
-        if (op === 'add') done.push(await addEntry({ scope, topic, text, meta, actor, label, signal }))
-        else if (op === 'edit') done.push(await replaceEntry({ scope, topic: target.file.topic, match: targetMatch(target), text, meta, actor, label, signal }))
-        else if (op === 'remove') done.push(await removeEntry({ scope, topic: target.file.topic, match: targetMatch(target), actor, label, signal }))
+        if (op === 'add') done.push(await addEntry({ scope, topic, text, meta, actor, label, signal, commitGuard }))
+        else if (op === 'edit') done.push(await replaceEntry({ scope, topic: target.file.topic, match: targetMatch(target), text, meta, actor, label, signal, commitGuard }))
+        else if (op === 'remove') done.push(await removeEntry({ scope, topic: target.file.topic, match: targetMatch(target), actor, label, signal, commitGuard }))
       } catch (failure) {
+        if (failure?.code === 'memory/voice-stale') throw failure
         if (signal.aborted || !reviewOn() || failure?.code === GONE) return counts()
         // The change is named by its text and where it was headed, so the
         // diagnostics say what was not kept, not only why.
@@ -732,6 +734,60 @@ export function installReview(rt, memory) {
     })
   }
 
+  const voiceId = value => typeof value === 'string' && value.length > 0 && value.length <= 256
+  async function reviewVoice(seen, signal, attempt) {
+    const bot = rt.botOf(seen.botId)
+    if (!bot || typeof rt.mossLiveHistoryPage !== 'function' || typeof rt.mossLiveHistoryVersion !== 'function') return
+    const since = (await cursorsAsync())[seen.key]
+    attempt.since = since
+    let version = rt.mossLiveHistoryVersion(bot.id)
+    if (version === undefined) {
+      await rt.mossLiveHistoryPage(bot.id, { afterSeq: since ?? 0, limit: 1 })
+      version = rt.mossLiveHistoryVersion(bot.id)
+    }
+    if (version === undefined) return
+    const chat = rt.chatOf(bot.id)
+    const sourceValid = () => !stopped && !signal.aborted && reviewOn() && rt.readOnly() === undefined
+      && rt.botOf(bot.id) === bot && rt.chatOf(bot.id) === chat && rt.mossLiveHistoryVersion(bot.id) === version
+    const page = await rt.mossLiveHistoryPage(bot.id, { afterSeq: since ?? 0, limit: 128 })
+    const rows = page?.rows
+    if (!sourceValid() || !Array.isArray(rows) || typeof page.more !== 'boolean') return
+    const valid = rows.filter(row => row?.source === 'moss-live-host' && row.botId === bot.id
+      && voiceId(row.chatSessionId) && voiceId(row.mossSessionId) && voiceId(row.callId)
+      && typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 2048
+      && Number.isSafeInteger(row.seq) && row.seq > 0 && Number.isSafeInteger(row.version) && row.version > 0
+      && ['user', 'assistant'].includes(row.role) && typeof row.text === 'string' && typeof row.stable === 'boolean')
+      .sort((a, b) => a.seq - b.seq)
+    const fresh = valid.filter(row => row.seq > (since ?? 0) && row.stable).filter(row => !secretEntry(row.text)).map(row => ({
+      who: row.role === 'user' ? 'user' : 'you', text: `${row.role === 'user' ? 'User' : 'You'}: ${row.text}`,
+      seq: row.seq, voice: row,
+    }))
+    const through = valid.at(-1)?.seq
+    if (!sourceValid()) return
+    const batch = { through, fresh, earlier: [], windowMore: page.more, where: 'the authenticated realtime voice conversation',
+      ownOnly: true,
+      guardFor: files => {
+        const scope = ownScope(bot.id)
+        let expected = memory.reviewFingerprint(scope, files)
+        const guard = () => {
+          if (!sourceValid() || memory.reviewFingerprint(scope) !== expected) {
+            throw Object.assign(new Error('Realtime memory evidence changed'), { code: 'memory/voice-stale' })
+          }
+        }
+        guard.committed = () => { expected = memory.reviewFingerprint(scope) }
+        return guard
+      },
+      source: lines => {
+        const rows = lines.filter(line => line.who === 'user').map(({ voice: row }) => ({ callId: row.callId, id: row.id, version: row.version }))
+        return `voice-evidence:${Buffer.from(JSON.stringify({ botId: bot.id, rows })).toString('base64url')}`
+      },
+    }
+    await reviewBatch({ key: seen.key, since, batch, attempt, keeper: bot, name: bot.name, home: ownScope(bot.id),
+      teamWrites: () => false, who: `The Bot: ${inlineUntrusted(bot.name)}. Only the user’s own words are factual evidence; assistant speech is context only.`,
+      tag: { sessionId: chat, kind: 'memory', cacheKey: `mem-review:${bot.id}` }, alive: sourceValid,
+      next: () => queueReview(seen), retrySeen: seen, signal })
+  }
+
   // A group chat, kept in the group's memory and read once for all its members.
   // `seen.room` holds the lines that left the log while the review waited, so who
   // has joined or left since changes nothing. A deleted group's memory is archived
@@ -872,9 +928,9 @@ export function installReview(rt, memory) {
     // Only the user's words are kept, so lines without any need no model call.
     if (read.some(line => line.who === 'user')) {
       let reply
-      const { homeFiles, teamFiles } = await settled(async () => {
+      const { homeFiles, teamFiles, commitGuard } = await settled(async () => {
         const [homeFiles, teamFiles] = await Promise.all([readScope(home), readScope(TEAM)])
-        return { homeFiles, teamFiles }
+        return { homeFiles, teamFiles, commitGuard: batch.guardFor?.(homeFiles) }
       })
       if (!alive()) return
       const said = read.filter(line => line.who === 'user').map(line => line.text).join('\n')
@@ -896,7 +952,7 @@ export function installReview(rt, memory) {
       if (group) await rt.loadSecrets?.()
       if (group && rt.groupVaultUnavailable?.()) return
       const mask = group ? memory.groupMemoryMask(home.roomId) : undefined
-      reply = await reviewShot(keeper, reviewSystem({ teamWrites: teamWrites(), group, routes: !group && rt.isMain(keeper.id), rooms: group || !teamWrites() ? [] : writableRoomsOf(keeper).map(room => inlineUntrusted(room.name, 60)) }), mask?.(request) ?? request, tag, signal)
+      reply = await reviewShot(keeper, reviewSystem({ teamWrites: teamWrites(), group, routes: !batch.ownOnly && !group && rt.isMain(keeper.id), rooms: group || !teamWrites() ? [] : writableRoomsOf(keeper).map(room => inlineUntrusted(room.name, 60)) }), mask?.(request) ?? request, tag, signal)
       if (interrupted() || !alive()) return
       const parsed = parseReview(reply)
       // An unparseable answer must not advance reviewed.json and silently discard the
@@ -913,7 +969,7 @@ export function installReview(rt, memory) {
       }
       // The limit is what one answer may hold, not a cut of the one the model
       // gave: every change in it is kept or set aside, none is dropped.
-      const { kept, changed } = await applyReview({ keeper, name, home, numbered, changes, source: batch.source(read), teamWrites, signal })
+      const { kept, changed } = await applyReview({ keeper, name, home, numbered, changes, source: batch.source(read), teamWrites, signal, ownOnly: batch.ownOnly, commitGuard })
       if (interrupted() || !alive()) return
       // An answer that kept all one answer may hold may have left some out, so
       // the same lines are read again, a few times at most, while each pass
@@ -980,7 +1036,7 @@ export function installReview(rt, memory) {
     if (prior !== undefined) {
       if (seen.room !== undefined) reviewQueue.set(seen.key, { ...seen, room: joinLogs(prior.room, seen.room) })
       else if (prior.catchup === true && seen.catchup !== true) reviewQueue.set(seen.key, seen)
-      if (queuedRuns.has(seen.key)) return
+      if (queuedRuns.has(seen.key)) return reviewChain
     } else {
       reviewQueue.set(seen.key, seen)
     }
@@ -1022,9 +1078,10 @@ export function installReview(rt, memory) {
       try {
         if (reviewOn() && rt.readOnly() === undefined) {
           ranCatchup = waited.catchup === true
-          await (waited.roomId === undefined ? reviewChat(waited, signal, attempt) : reviewGroup(waited, signal, attempt))
+          await (waited.voice === true ? reviewVoice(waited, signal, attempt) : waited.roomId === undefined ? reviewChat(waited, signal, attempt) : reviewGroup(waited, signal, attempt))
         }
       } catch (error) {
+        if (error?.code === 'memory/voice-stale') return
         if (signal.aborted || !reviewOn()) return
         rt.warn('ds-bot: memory review of %s failed: %s', waited?.key ?? seen.key, error?.message ?? error)
         if (attempt.since === undefined) attempt.since = cursorsNow()[waited.key]
@@ -1034,6 +1091,12 @@ export function installReview(rt, memory) {
         lastCatchupRan = ranCatchup
       }
     })
+    return reviewChain
+  }
+
+  rt.scheduleMossLiveReview = (botId, { reason } = {}) => {
+    if (!voiceId(botId) || !['stable', 'pause', 'end'].includes(reason) || stopped || !reviewOn() || rt.botOf(botId) === undefined) return Promise.resolve()
+    return queueReview({ key: `voice:${botId}`, botId, voice: true }) ?? Promise.resolve()
   }
 
   function clearPendingReviews() {
@@ -1084,9 +1147,9 @@ export function installReview(rt, memory) {
       }).catch(() => {})
     }
   }
-  const forgetBotReview = (sessionIds = []) => {
+  const forgetBotReview = (sessionIds = [], botId) => {
     const ids = [...new Set(sessionIds.filter(Boolean))]
-    dropReviewKeys(ids.map(id => `chat:${id}`), ids)
+    dropReviewKeys([...ids.map(id => `chat:${id}`), ...(botId ? [`voice:${botId}`] : [])], ids)
   }
   const forgetGroupReview = (roomId, sessionIds = []) => {
     const ids = [...new Set(sessionIds.filter(Boolean))]

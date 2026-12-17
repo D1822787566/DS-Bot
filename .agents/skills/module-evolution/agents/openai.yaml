@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Decisions"
+  short_description: "Preserve project decisions, progress, and continuation points"
+  default_prompt: "Use $module-evolution to read the relevant project decisions and proposals, continue the work, and update meaningful milestones and progress."

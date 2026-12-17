@@ -1,21 +1,48 @@
 import assert from 'node:assert/strict'
+import { randomInt } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { connect as connectTcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mock, test } from 'node:test'
 import { createRuntime } from '../index.js'
 import qq from '../src/host/im/platforms/qq.js'
+import { loadWs } from '../src/host/im/platforms/socket.js'
 import { fakeContext } from './fake-ctx.js'
 import { fakeWsServer, rawWsServer } from './fake-ws.js'
 import { clearProxyEnv } from './proxy-fixture.js'
 
 clearProxyEnv()
 
+const listenFixtureHttp = async (server, firstPort) => {
+  // Windows may allocate Fetch-blocked low ports from listen(0). Rebind those
+  // allocations in the high range without changing the machine's port policy.
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const port = attempt === 0 ? firstPort : randomInt(49152, 65536)
+    try {
+      await new Promise((resolve, reject) => {
+        const failed = error => { server.off('listening', ready); reject(error) }
+        const ready = () => { server.off('error', failed); resolve() }
+        server.once('error', failed)
+        server.once('listening', ready)
+        server.listen(port, '127.0.0.1')
+      })
+    } catch (error) {
+      if (error.code === 'EADDRINUSE' && attempt > 0) continue
+      throw error
+    }
+    if (server.address().port >= 49152) return
+    server.closeAllConnections?.()
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
+  throw new Error('The QQ HTTP fixture could not bind a high port')
+}
+
 // A fake QQ open platform: /app/getAppAccessToken issues a token, /gateway the
 // fake socket URL, C2C and group @ events come from the test, and sends record
 // their msg_id/msg_seq.
-async function fakeQq() {
+async function fakeQq({ httpPort = 0 } = {}) {
   const calls = []
   const replies = {}
   const media = {}
@@ -59,7 +86,7 @@ async function fakeQq() {
       ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } }))
     },
   })
-  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
+  try { await listenFixtureHttp(http, httpPort) } catch (error) { wss.close(); throw error }
   return {
     api: `http://127.0.0.1:${http.address().port}`,
     calls, replies, media, packets,
@@ -85,6 +112,20 @@ const until = async (fn, tries = 80) => {
     await new Promise(done => setTimeout(done, 50))
   }
   return undefined
+}
+
+for (const httpPort of [0, 6667]) {
+test(`the QQ HTTP fixture uses a high Fetch-compatible port (requested ${httpPort})`, async (t) => {
+  let fake
+  try { fake = await fakeQq({ httpPort }) } catch (error) {
+    if (httpPort === 6667 && error.code === 'EADDRINUSE') { t.skip('the controlled port is already in use'); return }
+    throw error
+  }
+  t.after(() => fake.close())
+  await assert.rejects(fetch('http://127.0.0.1:6667/'), error => error.cause?.message === 'bad port')
+  assert.ok((await qq.check(FIELDS, env(fake))).account, 'the fixture still answers token and account requests through Fetch')
+  assert.ok(Number(new URL(fake.api).port) >= 49152, 'the fixture chooses a high HTTP port')
+})
 }
 
 test('QQ uploads local images and sends them as passive replies in direct and group chats (#2119)', async (t) => {
@@ -436,10 +477,12 @@ test('a socket that cannot be built at the handshake is retried (#1119)', async 
 test('a voice message arrives as the platform ASR text (#1824)', async (t) => {
   const fake = await fakeQq()
   const messages = []
-  const handle = qq.connect(FIELDS, env(fake), { onMessage: async msg => { messages.push(msg) }, onAction: () => {}, onStatus: () => {} })
+  const statuses = []
+  const handle = qq.connect(FIELDS, env(fake), { onMessage: async msg => { messages.push(msg) }, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => { handle.stop(); fake.close() })
   const ws = await until(() => fake.sockets[0])
-  await until(() => fake.packets.some(packet => packet.op === 2))
+  assert.ok(ws, `the gateway socket opens before the voice message: ${JSON.stringify(statuses)}`)
+  assert.equal(await until(() => fake.packets.some(packet => packet.op === 2)), true, 'the gateway identifies before the voice message')
   // A QQ voice message carries no content: only an attachment with the
   // platform's own transcription.
   fake.push(ws, {
@@ -1141,6 +1184,31 @@ const blackholeEnv = (fake, extra = {}) => ({
   config: { ...env(fake).config, ...extra },
 })
 
+const trackedQqEnv = async (fake, extra = {}) => {
+  const Ws = await loadWs()
+  const dials = []
+  class TrackedSocket extends Ws {
+    constructor(...args) {
+      dials.push(args[0])
+      super(...args)
+    }
+  }
+  return { env: { ...blackholeEnv(fake, extra), WebSocket: TrackedSocket }, dials }
+}
+
+const gatewayUpgrades = raw => raw.connections.filter(conn => conn.sawUpgrade)
+
+const bareProbe = async (t, raw) => {
+  const probe = connectTcp({ host: '127.0.0.1', port: raw.server.address().port })
+  t.after(() => probe.destroy())
+  await new Promise((resolve, reject) => { probe.once('connect', resolve); probe.once('error', reject) })
+  const remotePort = probe.localPort
+  probe.write(Buffer.from([0x16, 0x03, 0x01]))
+  const accepted = await until(() => raw.connections.find(conn => conn.tcp.remotePort === remotePort))
+  assert.ok(accepted, 'the gateway also accepted an unrelated TCP probe')
+  assert.equal(accepted.sawUpgrade, false)
+}
+
 test('a blackholed heartbeat is reclaimed server-side and the bot reconnects', async (t) => {
   const raw = await rawWsServer({
     script(conn) {
@@ -1162,15 +1230,16 @@ test('a blackholed heartbeat is reclaimed server-side and the bot reconnects', a
   const fake = await fakeQq()
   t.after(() => fake.close())
   fake.replies['/gateway'] = { result: { url: raw.url } }
+  const tracked = await trackedQqEnv(fake)
   const statuses = []
-  const handle = qq.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  const handle = qq.connect(FIELDS, tracked.env, { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => handle.stop())
 
   const first = await until(() => raw.connections[0])
   assert.equal(await until(() => first.sawUpgrade, 40), true, 'the first connection completed the upgrade')
   assert.equal(await until(() => first.closeReceived, 120), true, 'the watchdog close() reached the blackholed peer')
   assert.equal(await until(() => first.closed, 120), true, 'the blackholed TCP socket is reclaimed instead of leaked')
-  assert.equal(await until(() => raw.connections.length >= 2 && statuses.some(status => status.state === 'ready'), 120), true, 'the bot reconnects and becomes ready again')
+  assert.equal(await until(() => tracked.dials.length >= 2 && gatewayUpgrades(raw).length >= 2 && statuses.some(status => status.state === 'ready'), 120), true, 'the bot reconnects and becomes ready again')
   const beats = raw.connections[0].frames.filter(frame => frame.opcode === 1 && JSON.parse(frame.payload).op === 1)
   assert.ok(beats.length >= 1, 'the dead socket was heartbeating before it blackholed')
 })
@@ -1199,7 +1268,7 @@ test('a blackholed connect upgrade times out, reclaims the socket and recovers',
   const first = await until(() => raw.connections[0])
   assert.ok(first, 'the first connection reached TCP')
   assert.equal(await until(() => first.closed, 120), true, 'the stalled handshake is reclaimed before the retry')
-  assert.equal(await until(() => raw.connections.length >= 2 && statuses.some(status => status.state === 'ready'), 120), true, 'the retry completes the upgrade and identifies')
+  assert.equal(await until(() => gatewayUpgrades(raw).length >= 1 && statuses.some(status => status.state === 'ready'), 120), true, 'the retry completes the upgrade and identifies')
 })
 
 test('a server-requested reconnect (op 7) over a blackholed close is not stranded', async (t) => {
@@ -1291,7 +1360,7 @@ test('a 4004 racing the client\'s own reconnect close refreshes the token and id
   const first = await until(() => raw.connections[0])
   assert.equal(await until(() => statuses.some(status => status.state === 'ready'), 120), true, 'the first socket reaches ready')
   assert.equal(await until(() => first.closeReceived, 120), true, 'the reconnect request is answered with a close frame')
-  const second = await until(() => raw.connections[1], 160)
+  const second = await until(() => gatewayUpgrades(raw)[1], 160)
   assert.ok(second, 'the expired token does not end the connection — it recovers with a fresh one')
   assert.equal(await until(() => tokenCalls >= 2, 40), true, 'the detached 4004 forces a token refresh instead of reusing the expired token')
   assert.equal(
@@ -1340,16 +1409,19 @@ test('a racing 4004 that also refuses the freshly rotated token stops permanentl
     tokenCalls += 1
     return { result: { access_token: `qqtok-${tokenCalls}`, expires_in: 7200 } }
   }
+  const tracked = await trackedQqEnv(fake)
   const statuses = []
-  const handle = qq.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  const handle = qq.connect(FIELDS, tracked.env, { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => handle.stop())
 
   const error = await until(() => statuses.find(status => status.state === 'error'), 160)
   assert.ok(error, 'a fresh token still refused with 4004 is a terminal verdict')
   assert.match(error.error, /4004/)
+  await bareProbe(t, raw)
   await new Promise(done => setTimeout(done, 800))
-  assert.ok(raw.connections.length <= 2, 'the terminal verdict never reconnects into a third socket')
-  assert.equal(tokenCalls <= 2, true, 'refreshing does not loop once the fresh token itself is refused')
+  assert.equal(tracked.dials.length, 2, 'the terminal verdict never constructs a third socket')
+  assert.equal(gatewayUpgrades(raw).length, 2, 'the terminal verdict never reconnects into a third socket')
+  assert.equal(tokenCalls, 2, 'the token refreshes exactly once before the fresh token itself is refused')
   assert.equal(statuses.at(-1)?.state, 'error')
 })
 
@@ -1384,19 +1456,22 @@ test('a server-initiated 4014 with blackholed FIN reaches error in seconds, not 
   const fake = await fakeQq()
   t.after(() => fake.close())
   fake.replies['/gateway'] = { result: { url: raw.url } }
+  const tracked = await trackedQqEnv(fake)
   const statuses = []
-  const handle = qq.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  const handle = qq.connect(FIELDS, tracked.env, { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => handle.stop())
 
   assert.equal(await until(() => statuses.some(status => status.state === 'ready'), 120), true, 'the session is ready before the fatal close')
   const error = await until(() => statuses.find(status => status.state === 'error'), 120)
   assert.ok(error, 'the watchdog drops the stuck CLOSING socket instead of waiting out the ws close timeout')
   assert.match(error.error, /4014/, 'the real fatal code survives the forced teardown')
+  await bareProbe(t, raw)
   // No server-side close proof is possible here — the client FINs with its
   // close echo long before the teardown — so the fast verdict itself is the
   // proof: without terminate() the close event could not fire for 30 seconds.
   await new Promise(done => setTimeout(done, 500))
-  assert.equal(raw.connections.length, 1, 'a fatal close never reconnects')
+  assert.equal(tracked.dials.length, 1, 'a fatal close never constructs a replacement socket')
+  assert.equal(gatewayUpgrades(raw).length, 1, 'a fatal close never reconnects')
   assert.equal(statuses.at(-1)?.state, 'error')
 })
 
@@ -1479,8 +1554,9 @@ test('an op 7 drop racing a 4004 close under an event-loop stall reconnects only
     tokenCalls += 1
     return { result: { access_token: `qqtok-${tokenCalls}`, expires_in: 7200 } }
   }
+  const tracked = await trackedQqEnv(fake)
   const statuses = []
-  const handle = qq.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  const handle = qq.connect(FIELDS, tracked.env, { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => handle.stop())
 
   const first = await until(() => raw.connections[0])
@@ -1490,7 +1566,7 @@ test('an op 7 drop racing a 4004 close under an event-loop stall reconnects only
   // fixed code no longer arms — the exact window the regression lived in.
   assert.equal(await until(() => first.closeReceived, 120), true, 'the reconnect request is answered with a close frame')
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_800)
-  const second = await until(() => raw.connections[1], 160)
+  const second = await until(() => gatewayUpgrades(raw)[1], 160)
   assert.ok(second, 'the expired token does not end the connection — the classification recovers it with a fresh one')
   assert.equal(await until(() => tokenCalls >= 2, 40), true, 'the verdict rotated the token instead of resuming into the same expiry')
   assert.equal(await until(() => statuses.filter(status => status.state === 'ready').length >= 2, 120), true, 'the recovery reaches ready again')
@@ -1503,7 +1579,8 @@ test('an op 7 drop racing a 4004 close under an event-loop stall reconnects only
     false, 'no resume into the expired session ever leaves the client',
   )
   await new Promise(done => setTimeout(done, 600))
-  assert.equal(raw.connections.length, 2, 'exactly one recovery connection — nothing was dialed ahead of the verdict even though the fallback deadline passed inside the stall')
+  assert.equal(tracked.dials.length, 2, 'exactly one recovery socket is constructed')
+  assert.equal(gatewayUpgrades(raw).length, 2, 'exactly one recovery connection — nothing was dialed ahead of the verdict even though the fallback deadline passed inside the stall')
 })
 
 // The token-rotation verdict is connection state, not a property of one
@@ -1587,6 +1664,7 @@ test('a 4004 before authentication after transient socket-construction failures 
   assert.match(error.error, /4004/)
   await new Promise(done => setTimeout(done, 800))
   assert.equal(tokenCalls, 2, 'the token rotated exactly once — the construction retries neither reset the verdict nor re-rotated, and the terminal verdict ended the loop')
-  assert.equal(raw.connections.length, 2, 'no further socket is dialed after the fresh token itself is refused')
+  assert.equal(constructions, 4, 'no further constructor runs after the fresh token itself is refused')
+  assert.equal(gatewayUpgrades(raw).length, 2, 'no further socket is dialed after the fresh token itself is refused')
   assert.equal(statuses.at(-1)?.state, 'error')
 })

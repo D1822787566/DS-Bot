@@ -349,7 +349,9 @@ const writerParts = () => (botNamed('Writer').segments ?? []).length
 const partsBeforeWork = writerParts()
 const workMark = mockLog().length
 for (const round of [1, 2, 3]) {
-  await step(`Writer keeps working ${round}`, () => send(botNamed('Writer').id, `长文 30 阶段未完 第${round}节`))
+  // The latest reply is retained verbatim by compaction. Leave room for the
+  // current system/tool prefix below the unchanged 0.45 check line.
+  await step(`Writer keeps working ${round}`, () => send(botNamed('Writer').id, `长文 24 阶段未完 第${round}节`))
 }
 await step('Writer condensed in place, not switched', () => api('state'), () => {
   const calls = mockLog().slice(workMark)

@@ -267,9 +267,21 @@ test('parseSocketTarget normalizes like the ws constructor', () => {
 })
 
 // The end-to-end shape every wire test shares: the target ws server listens
-// on loopback but the client URL names a .test host it can never resolve, so
+// on loopback but direct clients receive a lookup that rejects the .test host, so
 // a connection can only exist through the proxy's CONNECT tunnel — the
 // proxy's own recording is the proof of the route.
+const unresolvedLookup = () => {
+  const hosts = []
+  return {
+    hosts,
+    lookup(hostname, _options, callback) {
+      hosts.push(hostname)
+      const error = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' })
+      queueMicrotask(() => callback(error))
+    },
+  }
+}
+
 const proxyWireFixture = async (t, { env = {}, wssOptions } = {}) => {
   const proxy = await connectProxy(typeof env.proxy === 'object' ? env.proxy : {})
   t.after(() => proxy.close())
@@ -293,7 +305,8 @@ const proxyWireFixture = async (t, { env = {}, wssOptions } = {}) => {
 test('a ws: socket reaches the gateway only through the CONNECT tunnel when the proxy environment applies', async (t) => {
   const { proxy, wss, targetPort, Ws } = await proxyWireFixture(t)
   const target = `ws://gw-proxied.test:${targetPort}/socket`
-  const ws = new Ws(target)
+  const dns = unresolvedLookup()
+  const ws = new Ws(target, { lookup: dns.lookup })
   t.after(() => ws.close())
   const events = watchSocket(ws)
   assert.equal(await firstOf([events.open]), true, 'the upgrade completes through the tunnel')
@@ -304,16 +317,19 @@ test('a ws: socket reaches the gateway only through the CONNECT tunnel when the 
   assert.equal(proxy.connects[0].line, `CONNECT gw-proxied.test:${targetPort} HTTP/1.1`)
   assert.equal(proxy.connects[0].headers.host, `gw-proxied.test:${targetPort}`, 'the Host header carries the authority')
   assert.equal(await until(() => wss.sockets.length >= 1, 40), true, 'the ws server saw exactly the tunneled connection')
+  assert.deepEqual(dns.hosts, [], 'a tunneled target never uses the client resolver')
   // A direct dial of the same name cannot even resolve: the tunnel was the
   // only way in, so no parallel direct connection ever happened.
   proxy.connects.length = 0
   delete process.env.http_proxy
   delete process.env.https_proxy
-  const direct = new Ws(target)
+  const direct = new Ws(target, { lookup: dns.lookup })
   t.after(() => direct.close())
   const directEvents = watchSocket(direct)
   const error = await firstOf([directEvents.error])
   assert.match(error.message, /ENOTFOUND|getaddrinfo/, 'without the proxy the same URL cannot connect at all')
+  assert.equal(error.code, 'ENOTFOUND')
+  assert.deepEqual(dns.hosts, ['gw-proxied.test'], 'only the direct dial resolves the target locally')
   assert.equal(proxy.connects.length, 0)
   assert.equal(wss.sockets.length, 1, 'no extra connection reached the server')
 })
@@ -391,23 +407,26 @@ test('no_proxy bypasses the proxy exactly where it matches and nowhere else', as
   const targetPort = Number(new URL(wss.url).port)
   withProxyEnv(t, { http_proxy: proxy.url, https_proxy: proxy.url, no_proxy: 'gw-bypassed.test' })
   const Ws = await loadWs()
-  // The bypassed host dials direct — and fails fast, because the client
-  // cannot resolve the .test name without the proxy.
-  const bypassed = new Ws(`ws://gw-bypassed.test:${targetPort}/socket`)
+  // Inject the DNS failure so this direct dial never depends on the machine's resolver.
+  const dns = unresolvedLookup()
+  const bypassed = new Ws(`ws://gw-bypassed.test:${targetPort}/socket`, { lookup: dns.lookup })
   t.after(() => bypassed.close())
   const bypassedEvents = watchSocket(bypassed)
   const error = await firstOf([bypassedEvents.error])
   assert.match(error.message, /ENOTFOUND|getaddrinfo/, 'the bypassed host dialed direct')
+  assert.equal(error.code, 'ENOTFOUND')
+  assert.deepEqual(dns.hosts, ['gw-bypassed.test'])
   assert.equal(proxy.connects.length, 0, 'no CONNECT was attempted for the bypassed host')
   // A host the entry does NOT cover still tunnels: notexample-style suffix
   // confusion must not bypass.
   process.env.no_proxy = 'notproxied.test'
-  const tunneled = new Ws(`ws://gw-proxied.test:${targetPort}/socket`)
+  const tunneled = new Ws(`ws://gw-proxied.test:${targetPort}/socket`, { lookup: dns.lookup })
   t.after(() => tunneled.close())
   const tunneledEvents = watchSocket(tunneled)
   assert.equal(await firstOf([tunneledEvents.open]), true)
   assert.equal(await until(() => proxy.connects.length >= 1, 40), true, 'the non-matching host went through the proxy')
   assert.equal(proxy.connects[0].host, 'gw-proxied.test')
+  assert.deepEqual(dns.hosts, ['gw-bypassed.test'], 'the non-matching host never uses the client resolver')
 })
 
 test('terminate() during a stalled CONNECT destroys the proxy socket at once', async (t) => {

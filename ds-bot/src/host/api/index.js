@@ -34,6 +34,7 @@ export function install(rt, deps = {}) {
 
   const auth = createApiAuth(rt)
   const runs = createRunCoordinator(rt, auth)
+  rt.mossLiveRuns = runs.mossLiveRuns
   // One lease manager per gateway instance, shared by every SSE transport so
   // the cap counts ALL active SSE connections of this server together. An
   // invalid configured cap never blocks startup: it falls back to the default

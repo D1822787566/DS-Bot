@@ -1778,6 +1778,129 @@ test('ledger.js bounds LRU, handles prepend rename TOCTOU, broken UTF-8 byte bou
   assert.equal(writerRt.ledger.open('group-fail').size, -1, 'failed append must reset entry.size to -1')
 })
 
+test('ledger.js rejects imprecise file identities for sync and async read-only caches', async (t) => {
+  const oldId = 33776997206638886n
+  const replacementId = 33776997206638889n
+  assert.notEqual(oldId, replacementId)
+  assert.equal(Number(oldId), Number(replacementId), 'distinct NTFS file IDs can round to the same Number')
+  const identities = [
+    { label: 'unsafe inode', ino: Number(oldId), dev: 1 },
+    { label: 'unsafe device', ino: 1, dev: Number(oldId) },
+    { label: 'missing inode', ino: 0, dev: 1 },
+    { label: 'missing device', ino: 1, dev: undefined },
+  ]
+  for (const asyncRead of [false, true]) {
+    for (const identity of identities) {
+      for (const replacement of ['same-size', 'prepend']) {
+        await t.test(`${asyncRead ? 'async' : 'sync'} ${identity.label} ${replacement}`, async (s) => {
+          const home = tempDir(s, 'ds-bot-perf-ledger-identity-')
+          const dir = join(home, 'ledger')
+          mkdirSync(dir)
+          const path = join(dir, 'group-identity.jsonl')
+          const original = [{ seq: 10, text: 'old' }]
+          const expected = replacement === 'same-size' ? [{ seq: 20, text: 'new' }] : [{ seq: 5, text: 'five' }, ...original]
+          const lines = records => records.map(record => `${JSON.stringify(record)}\n`).join('')
+          writeFileSync(path, lines(original))
+          const spoof = stats => Object.assign(stats, { ino: identity.ino, dev: identity.dev })
+          const statSync = fs.statSync
+          const fstatSync = fs.fstatSync
+          const stat = fsp.stat
+          const open = fsp.open
+          const patches = [
+            s.mock.method(fs, 'statSync', (...args) => spoof(statSync(...args))),
+            s.mock.method(fs, 'fstatSync', (...args) => spoof(fstatSync(...args))),
+            s.mock.method(fsp, 'stat', async (...args) => spoof(await stat(...args))),
+            s.mock.method(fsp, 'open', async (...args) => {
+              const handle = await open(...args)
+              const handleStat = handle.stat.bind(handle)
+              handle.stat = async (...opts) => spoof(await handleStat(...opts))
+              return handle
+            }),
+          ]
+          syncBuiltinESMExports()
+          s.after(() => {
+            for (const patch of patches) patch.mock.restore()
+            syncBuiltinESMExports()
+          })
+          const rt = { home, readOnly: () => 'another host', warn() {} }
+          installLedger(rt)
+          const records = async () => (asyncRead ? await rt.ledger.openAsync('group-identity') : rt.ledger.open('group-identity')).records
+          assert.deepEqual(await records(), original)
+          const temp = `${path}.replacement`
+          writeFileSync(temp, lines(expected))
+          fs.renameSync(temp, path)
+          assert.deepEqual(await records(), expected, 'an ambiguous identity must force a full reread, even when size is unchanged')
+        })
+      }
+    }
+  }
+})
+
+test('ledger.js retains read-only cache and incremental append paths with precise identities', async (t) => {
+  const statSync = fs.statSync
+  const fstatSync = fs.fstatSync
+  const stat = fsp.stat
+  const open = fsp.open
+  let inode = 33776997206638886n
+  let sizeOverride
+  const precise = stats => Object.assign(stats, { ino: inode, dev: typeof inode === 'bigint' ? 1n : 1,
+    ...(sizeOverride === undefined ? {} : { size: sizeOverride }) })
+  const patches = [
+    t.mock.method(fs, 'statSync', (...args) => precise(statSync(...args))),
+    t.mock.method(fs, 'fstatSync', (...args) => precise(fstatSync(...args))),
+    t.mock.method(fsp, 'stat', async (...args) => precise(await stat(...args))),
+    t.mock.method(fsp, 'open', async (...args) => {
+      const handle = await open(...args)
+      const handleStat = handle.stat.bind(handle)
+      handle.stat = async (...opts) => precise(await handleStat(...opts))
+      return handle
+    }),
+  ]
+  syncBuiltinESMExports()
+  t.after(() => {
+    for (const patch of patches) patch.mock.restore()
+    syncBuiltinESMExports()
+  })
+  for (const [asyncRead, large] of [[false, false], [true, false], [false, true], [true, true]]) {
+    inode = large ? 33776997206638886n : 123
+    const home = tempDir(t, 'ds-bot-perf-ledger-precise-')
+    mkdirSync(join(home, 'ledger'))
+    const path = join(home, 'ledger', 'group-precise.jsonl')
+    writeFileSync(path, '{"seq":1}\n')
+    const warnings = []
+    const rt = { home, readOnly: () => 'another host', warn: (...args) => warnings.push(args.join(' ')) }
+    installLedger(rt)
+    const entry = () => asyncRead ? rt.ledger.openAsync('group-precise') : rt.ledger.open('group-precise')
+    const cached = await entry()
+    assert.equal(cached.ino, inode, 'cached identity retains the precise file ID')
+    assert.equal(typeof cached.size, 'number')
+    assert.equal(Number.isSafeInteger(cached.bytes), true)
+    assert.equal(await entry(), cached, 'unchanged precise file reuses its cache')
+    appendFileSync(path, '{"seq":2}\n')
+    assert.equal(await entry(), cached, 'precise append updates the existing cache instead of fully rereading')
+    assert.deepEqual(cached.records.map(record => record.seq), [1, 2])
+    const replacement = large ? 33776997206638889n : 124
+    if (large) assert.equal(Number(inode), Number(replacement))
+    inode = replacement
+    const temp = `${path}.replacement`
+    writeFileSync(temp, '{"seq":3}\n{"seq":4}\n')
+    fs.renameSync(temp, path)
+    const replaced = await entry()
+    assert.notEqual(replaced, cached, 'same-size replacement with a distinct exact ID invalidates the cache')
+    assert.deepEqual(replaced.records.map(record => record.seq), [3, 4])
+    inode = large ? 33776997206638886n : 123
+    writeFileSync(temp, '{"seq":2}\n{"seq":3}\n{"seq":4}\n')
+    fs.renameSync(temp, path)
+    assert.deepEqual((await entry()).records.map(record => record.seq), [2, 3, 4], 'prepend replacement is never tail-read from the old file offset')
+    sizeOverride = BigInt(Number.MAX_SAFE_INTEGER) + 1n
+    const oversized = await entry()
+    assert.deepEqual(oversized.records, [], 'unsafe byte offsets fail closed before reading file content')
+    assert.equal(oversized.size, -1)
+    assert.equal(warnings.some(warning => warning.includes('file size exceeds safe byte offsets')), true)
+    sizeOverride = undefined
+  }
+})
+
 test('delivery.js pairIndex WeakMap advances incrementally and resets cleanly on ledger rollback/reload', async (t) => {
   const home = tempDir(t, 'ds-bot-perf-delivery-')
   const { ctx } = minimalCtx()

@@ -1265,7 +1265,7 @@ test('Chat DM renders real recorded session, show_view via WidgetCell, legacy re
     earlierBtn.props.onClick()
     await tick()
     await tick()
-    assert.deepEqual(plain(pageCalls[0]), ['session-page', { sessionId: 'session-main', beforeSeq: 45, maxMessages: 40 }])
+    assert.deepEqual(plain(pageCalls.find(([endpoint]) => endpoint === 'session-page')), ['session-page', { sessionId: 'session-main', beforeSeq: 45, maxMessages: 40 }])
 
     // Unlock read-only mode (null), then send "继续" twice -> both stay pending; a gap-reopen user/message must NOT clear pending early.
     roster.readOnly = null
@@ -2190,6 +2190,31 @@ test('SessionTranscript hides non-Bot/MCP tool cards and compaction in Bot DM mo
   } finally {
     classicInst.unmount()
   }
+})
+
+test('SessionTranscript merges voice display rows without native anchors, reactions or reply watermarks', async () => {
+  const original = sandbox.__testCall
+  const bot = { id: 'voice-bot', name: 'Tutor', parts: [] }
+  const roster = { bots: [bot], byId: { 'voice-bot': bot }, rooms: [], roomsById: {}, prefs: {} }
+  const arrivals = [], times = []
+  sandbox.__testCall = async endpoint => endpoint === 'speech-live-history'
+    ? { rows: [{ source: 'moss-live-host', botId: bot.id, callId: 'call', id: 'answer', seq: 1, version: 1, role: 'assistant', text: 'Actually heard voice', receivedAt: 2000, interrupted: true }], more: false, version: '["host","chat",1]' }
+    : { records: [], hasMore: false }
+  const { log } = applyFrame(emptyLog(), { type: 'snapshot', header: { id: 'voice-chat' }, cursor: 1, records: [{ type: 'event', event: { type: 'user/message', seq: 1, time: 1000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Native prompt' }] } } }] })
+  const inst = mount(SessionTranscript, { log, sessionId: 'voice-chat', bot, roster, actions: { noteReplyArrival: (...args) => arrivals.push(args), noteTurnTime: (...args) => times.push(args) } })
+  try {
+    inst.render(); await tick(); const tree = inst.render()
+    const voice = all(tree, n => n.props?.['data-message-source'] === 'moss-live')
+    assert.equal(voice.length, 1)
+    const bubbles = all(voice, n => n.type === 'bubbles')
+    assert.equal(bubbles[0].props.texts[0], 'Actually heard voice')
+    assert.equal(bubbles[0].props.msgKey, undefined)
+    assert.equal(bubbles[0].props['data-bt-message-turn'], undefined)
+    assert.equal(bubbles[0].props['data-bt-message-session'], undefined)
+    assert.deepEqual(arrivals, [])
+    assert.equal(times.some(entry => String(entry[1]).startsWith('voice:')), false)
+    assert.equal(log.events.length, 1, 'voice never becomes a DSH event')
+  } finally { inst.unmount(); sandbox.__testCall = original }
 })
 
 test('SessionTranscript reply watermark ignores Load earlier prepends and only notifies on live tail replies', () => {
@@ -3946,7 +3971,12 @@ test('UserImageThumb retries failed preview loads with backoff, then by click, a
   const realSetTimeout = sandbox.setTimeout
   const realClearTimeout = sandbox.clearTimeout
   const pending = []
-  sandbox.setTimeout = (fn, ms) => { const entry = { fn, ms, cleared: false }; pending.push(entry); return entry }
+  sandbox.setTimeout = (fn, ms) => {
+    const entry = { fn, ms, cleared: false }
+    // The independent voice journal poll is not a thumbnail retry.
+    if (ms !== 2000) pending.push(entry)
+    return entry
+  }
   sandbox.clearTimeout = (entry) => { if (entry) entry.cleared = true }
   const fireNext = () => { const entry = pending.shift(); assert.ok(entry, 'expected a scheduled retry timer'); assert.equal(entry.cleared, false); entry.fn() }
 

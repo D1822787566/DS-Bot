@@ -1505,6 +1505,27 @@ export function install(rt) {
     return targets.length > 0 || stoppedReplays.length > 0
   }
 
+  // Realtime cancellation may stop only an exclusively owned parent turn.
+  // Child ownership and pending inbox admission cannot be proved here, so those
+  // cases stay running and require the user's existing Stop control.
+  async function stopMossLiveChat({ botId, sessionId, turn, owns }) {
+    await rt.load()
+    const captured = captureTurnIdentity(sessionId)
+    const valid = () => rt.readOnly?.() === undefined && rt.chatOf(botId) === sessionId
+      && captured?.turn === turn && isSameCapturedTurn(sessionId, captured) && owns() === true
+      && rt.hasSubagents?.(sessionId) !== true && rt.effortReplayTurn?.(sessionId) === undefined
+    if (!valid()) return false
+    let agent = liveAgentInMemory(sessionId)
+    if (agent === undefined) agent = await (rt.resolveLiveAgent ?? rt.resolveAgent)(sessionId).catch(() => undefined)
+    if (!agent || !valid() || (agent.inbox?.nextStep?.length ?? 0) > 0 || (agent.inbox?.nextTurn?.length ?? 0) > 0
+      || typeof agent.cancel !== 'function') return false
+    // No await between the ownership/inbox fence and the actual cancellation.
+    agent.cancel({ kind: 'user' })
+    if (agent.session) await ensureSessionInboxFlushed(ctx, agent.session, { markDirty: false, label: `cancelled realtime task for ${sessionId}` })
+    return true
+  }
+  rt.stopMossLiveChat = stopMossLiveChat
+
   // The phone's Stop for a Bot's own-chat turn: end the running turn and any subagents.
   async function stopChat(botId) {
     await rt.load()

@@ -4,6 +4,7 @@
 // process-wide proxy policy matters.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttp } from 'node:http'
@@ -223,23 +224,35 @@ async function tunnel(t, handler, { http2 = false } = {}) {
   const upstreamPort = await listen(upstream)
   t.after(stop(upstream))
   const connects = []
+  const rejected = []
+  // A listening loopback port may receive unrelated local proxy probes. Attribute
+  // CONNECTs to this fixture without ignoring any destination used by its client.
+  const password = randomUUID()
+  const authorization = `Basic ${Buffer.from(`fixture:${password}`).toString('base64')}`
   const sockets = new Set()
   const proxy = createHttp((req, res) => { res.writeHead(502); res.end() })
   proxy.on('connect', (req, client) => {
+    sockets.add(client)
+    client.on('error', () => client.destroy())
+    client.on('close', () => sockets.delete(client))
+    if (req.headers['proxy-authorization'] !== authorization) {
+      rejected.push(req.url)
+      client.end('HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n')
+      return
+    }
     connects.push(req.url)
     const target = net.connect(upstreamPort, '127.0.0.1', () => {
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       target.pipe(client)
       client.pipe(target)
     })
-    for (const socket of [client, target]) {
-      sockets.add(socket)
-      socket.on('error', () => { client.destroy(); target.destroy() })
-    }
+    sockets.add(target)
+    target.on('close', () => sockets.delete(target))
+    for (const socket of [client, target]) socket.on('error', () => { client.destroy(); target.destroy() })
   })
   const proxyPort = await listen(proxy)
   t.after(() => { for (const socket of sockets) socket.destroy(); stop(proxy)() })
-  return { ca, connects, proxy: `http://127.0.0.1:${proxyPort}` }
+  return { ca, connects, rejected, proxy: `http://fixture:${password}@127.0.0.1:${proxyPort}` }
 }
 
 test('an https upstream is reached through the proxy the launcher installed', async (t) => {
@@ -295,6 +308,19 @@ test('a loopback upstream stays direct when a proxy is configured', async (t) =>
   const response = await gateway.call(mcpCall)
   assert.deepEqual(await response.json(), { direct: true })
   assert.deepEqual(route.connects, [])
+})
+
+test('an unrelated CONNECT probe cannot masquerade as a gateway proxy request', async (t) => {
+  const route = await tunnel(t, (req, res) => res.end('not reached'))
+  const address = new URL(route.proxy)
+  const probe = net.connect(Number(address.port), address.hostname)
+  t.after(() => probe.destroy())
+  await once(probe, 'connect')
+  const response = once(probe, 'data')
+  probe.write('CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n')
+  assert.match((await within(response, 2000, 'the unrelated probe is rejected'))[0].toString(), /^HTTP\/1.1 407 /)
+  assert.ok(route.rejected.includes('127.0.0.1:1'))
+  assert.deepEqual(route.connects, [], 'no request by the authenticated gateway client')
 })
 
 // fetch refuses an address that carries credentials; the old client turned them into Basic auth

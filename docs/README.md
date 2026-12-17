@@ -60,3 +60,14 @@ DeepSeek Harness（DSH 引擎：Agent 循环、Session 存储、模型服务、�
 - **单 Bot 单连续对话**：每个 Bot（含本地 Agent CLI）对外只有一条连续对话；上下文接近上限时由上下文管家自动压缩或换段，旧段归档可搜；耗时任务走后台异步任务。
 - **配置隔离**：每个 Bot 拥有独立保存的配置（模型、思考强度、指令、工作文件夹、权限预设），不同于 DSH 的安装 profile。
 - **请求路径**：模型 Bot 走 DSH Agent 循环与模型服务；本地 Agent Bot 走对应 CLI 自身的工具与模型；辅助调用（记忆整理、上下文管家、交接、侧边对话等）在 Agent 循环外调用模型服务；DeepSeek 独立服务（OCR/TTS/ASR）与网页搜索/抓取直接请求对应接口。
+
+## 项目治理
+
+| 文档 | 内容 |
+|---|---|
+| [项目约定](PROJECT_RULES.md) | 开发命令、验证门禁与授权边界 |
+| [项目导航](PROJECTS.md) | 仓库与 Fork 关系 |
+| [通用执行规则](AGENT_GOVERNANCE.md) | 定位、执行与隔离验证 |
+| [文档治理](DOCUMENTATION_GOVERNANCE.md) | 决策与方案维护 |
+| [事项索引](project-memory/INDEX.md) | 持续主题唯一入口 |
+| [经验教训](LESSONS_LEARNED.md) | 可复用纠偏证据 |

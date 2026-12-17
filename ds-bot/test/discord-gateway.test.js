@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { connect as connectTcp } from 'node:net'
 import { test } from 'node:test'
 import discord from '../src/host/im/platforms/discord.js'
+import { loadWs } from '../src/host/im/platforms/socket.js'
 import { rawWsServer } from './fake-ws.js'
 import { clearProxyEnv, connectProxy, withProxyEnv } from './proxy-fixture.js'
 
@@ -919,6 +921,51 @@ const healthyGateway = (conn, url) => {
   }
 }
 
+const trackedDiscordEnv = async (port, baseEnv = rawDiscordEnv(port)) => {
+  const Ws = await loadWs()
+  const dials = []
+  class TrackedSocket extends Ws {
+    constructor(...args) {
+      dials.push(args[0])
+      super(...args)
+    }
+  }
+  return { env: { ...baseEnv, WebSocket: TrackedSocket }, dials }
+}
+
+const gatewayUpgrades = server => server.connections.filter(conn => conn.sawUpgrade)
+
+const assertGatewayDials = (server, dials, expected) => {
+  assert.equal(dials.length, expected, 'the client constructs only the expected sockets')
+  // A listening loopback port may receive unrelated bare TCP probes. They are
+  // not gateway upgrades; the constructor count still catches every client dial.
+  assert.equal(gatewayUpgrades(server).length, expected, 'only the expected WebSocket upgrades reach the gateway')
+}
+
+const assertSingleGatewayDial = (server, dials) => assertGatewayDials(server, dials, 1)
+
+test('a bare TCP probe is not a second Discord gateway upgrade or client dial', async (t) => {
+  const server = await rawWsServer({ script: conn => healthyGateway(conn) })
+  t.after(() => server.close())
+  const port = server.server.address().port
+  const tracked = await trackedDiscordEnv(port)
+  const statuses = []
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
+    onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
+  })
+  t.after(() => handle.stop())
+  assert.equal(await until(() => statuses.some(status => status.state === 'ready')), true)
+  const probe = connectTcp({ host: '127.0.0.1', port })
+  t.after(() => probe.destroy())
+  await new Promise((resolve, reject) => { probe.once('connect', resolve); probe.once('error', reject) })
+  const remotePort = probe.localPort
+  probe.write(Buffer.from([0x16, 0x03, 0x01]))
+  const accepted = await until(() => server.connections.find(conn => conn.tcp.remotePort === remotePort))
+  assert.ok(accepted, 'the gateway also accepted the unrelated bare TCP probe')
+  assert.equal(accepted.sawUpgrade, false)
+  assertSingleGatewayDial(server, tracked.dials)
+})
+
 test('a blackholed gateway reclaims the dead TCP socket and reconnects (production ws path)', async (t) => {
   const server = await rawWsServer({
     script(conn) {
@@ -930,8 +977,9 @@ test('a blackholed gateway reclaims the dead TCP socket and reconnects (producti
   })
   t.after(() => server.close())
   const port = server.server.address().port
+  const tracked = await trackedDiscordEnv(port)
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, rawDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -941,12 +989,12 @@ test('a blackholed gateway reclaims the dead TCP socket and reconnects (producti
   assert.equal(await until(() => first.closeReceived, 150), true, 'the watchdog close() reached the blackholed peer')
   assert.equal(await until(() => first.closed, 150), true, 'the blackholed TCP socket is reclaimed instead of leaked')
   assert.equal(
-    await until(() => server.connections.length >= 2 && statuses.filter(s => s.state === 'ready').length >= 1, 150),
+    await until(() => gatewayUpgrades(server).length >= 2 && statuses.filter(s => s.state === 'ready').length >= 1, 150),
     true, 'the bot reconnects on a fresh socket and reaches ready',
   )
-  assert.equal(server.connections.length, 2, 'exactly one replacement socket — no reconnect storm')
+  assertGatewayDials(server, tracked.dials, 2)
   await sleep(400)
-  assert.equal(server.connections.length, 2, 'the dead socket never resurrects a second reconnect')
+  assertGatewayDials(server, tracked.dials, 2)
 })
 
 test('a blackholed upgrade before hello times out, reclaims the socket and recovers', async (t) => {
@@ -966,7 +1014,7 @@ test('a blackholed upgrade before hello times out, reclaims the socket and recov
   assert.ok(first, 'the first connection reached TCP')
   assert.equal(await until(() => first.closed, 150), true, 'the stalled handshake is reclaimed instead of stranded forever')
   assert.equal(
-    await until(() => server.connections.length >= 2 && statuses.some(s => s.state === 'ready'), 150),
+    await until(() => gatewayUpgrades(server).length >= 1 && statuses.some(s => s.state === 'ready'), 150),
     true, 'the retry completes the upgrade and identifies',
   )
 })
@@ -990,7 +1038,7 @@ test('an upgrade that completes but never delivers hello times out and recovers'
   assert.equal(await until(() => first.upgraded, 40), true, 'the upgrade itself completed')
   assert.equal(await until(() => first.closed, 150), true, 'the hello-less socket is reclaimed')
   assert.equal(
-    await until(() => server.connections.length >= 2 && statuses.some(s => s.state === 'ready'), 150),
+    await until(() => gatewayUpgrades(server).length >= 2 && statuses.some(s => s.state === 'ready'), 150),
     true, 'the retry receives a hello and reaches ready',
   )
 })
@@ -1025,8 +1073,9 @@ test('a fatal 4004 close frame with blackholed FIN reaches error fast and never 
   t.after(() => server.close())
   const port = server.server.address().port
   const rawUrl = () => `ws://127.0.0.1:${port}`
+  const tracked = await trackedDiscordEnv(port)
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, rawDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1038,7 +1087,7 @@ test('a fatal 4004 close frame with blackholed FIN reaches error fast and never 
   const first = server.connections[0]
   assert.equal(await until(() => first.ended || first.closed, 100), true, 'the fatally closed socket is reclaimed')
   await sleep(600)
-  assert.equal(server.connections.length, 1, 'a fatal close never reconnects, even with a reachable resume address')
+  assertSingleGatewayDial(server, tracked.dials)
   assert.equal(statuses.at(-1)?.state, 'error')
 })
 
@@ -1076,8 +1125,9 @@ test('a fatal 4004 racing the client\'s own reconnect close never produces a sec
   })
   t.after(() => server.close())
   const port = server.server.address().port
+  const tracked = await trackedDiscordEnv(port)
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, rawDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1090,8 +1140,7 @@ test('a fatal 4004 racing the client\'s own reconnect close never produces a sec
   assert.ok(error, 'the in-flight fatal close still decides the connection')
   assert.match(error.error, /4004/)
   await sleep(600)
-  assert.equal(server.connections.length, 1, 'no second upgrade is ever dialed, even though the resume address is reachable')
-  assert.equal(server.connections.length, 1, 'still one connection after the full backoff window')
+  assertSingleGatewayDial(server, tracked.dials)
   assert.ok(
     !first.frames.some(frame => frame.opcode === 1 && JSON.parse(frame.payload).op === 6),
     'no resume frame left the client after the fatal close',
@@ -1133,7 +1182,7 @@ test('a non-fatal server close with blackholed FIN reconnects promptly on the pr
   t.after(() => handle.stop())
 
   assert.equal(await until(() => statuses.some(s => s.state === 'ready'), 100), true, 'the session is ready before the close')
-  const recovered = await until(() => server.connections[1], 100)
+  const recovered = await until(() => gatewayUpgrades(server)[1], 100)
   assert.ok(recovered, 'the watchdog reclaims the stuck CLOSING socket and reconnects well before the ws close timeout')
   assert.equal(await until(() => statuses.filter(s => s.state === 'ready').length >= 2, 100), true, 'the replacement socket reaches ready')
 })
@@ -1173,8 +1222,9 @@ test('a server-initiated 4004 with withheld FIN reaches error in seconds under t
   })
   t.after(() => server.close())
   const port = server.server.address().port
+  const tracked = await trackedDiscordEnv(port)
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, rawDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1190,8 +1240,16 @@ test('a server-initiated 4004 with withheld FIN reaches error in seconds under t
     `the verdict lands inside the terminate grace (~1s), not after the ws 30s close timeout or the first 41s heartbeat (took ${elapsed}ms)`,
   )
   assert.equal(first.ended, true, 'the stuck socket is reclaimed by terminating the transport')
+  const probe = connectTcp({ host: '127.0.0.1', port })
+  t.after(() => probe.destroy())
+  await new Promise((resolve, reject) => { probe.once('connect', resolve); probe.once('error', reject) })
+  const remotePort = probe.localPort
+  probe.write(Buffer.from([0x16, 0x03, 0x01]))
+  const accepted = await until(() => server.connections.find(conn => conn.tcp.remotePort === remotePort))
+  assert.ok(accepted, 'the closed gateway client does not prevent an unrelated TCP probe')
+  assert.equal(accepted.sawUpgrade, false)
   await sleep(600)
-  assert.equal(server.connections.length, 1, 'a fatal close never reconnects, even with a reachable resume address')
+  assertSingleGatewayDial(server, tracked.dials)
   assert.equal(statuses.at(-1)?.state, 'error')
 })
 
@@ -1292,8 +1350,9 @@ test('an op 7 drop racing a 4004 close under an event-loop stall never dials ahe
   })
   t.after(() => server.close())
   const port = server.server.address().port
+  const tracked = await trackedDiscordEnv(port)
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, rawDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1310,7 +1369,7 @@ test('an op 7 drop racing a 4004 close under an event-loop stall never dials ahe
   assert.ok(error, 'the stalled verdict still decides the connection')
   assert.match(error.error, /4004/)
   await sleep(600)
-  assert.equal(server.connections.length, 1, 'no reconnect is ever dialed ahead of the fatal verdict — even after the fallback deadline passed inside the stall')
+  assertSingleGatewayDial(server, tracked.dials)
   assert.equal(statuses.at(-1)?.state, 'error')
 })
 
@@ -1344,8 +1403,9 @@ test('the discord gateway connects through the CONNECT proxy the environment con
   const port = server.server.address().port
   withProxyEnv(t, { http_proxy: proxy.url, https_proxy: proxy.url, no_proxy: '' })
 
+  const tracked = await trackedDiscordEnv(port, proxiedDiscordEnv(port))
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, proxiedDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1353,8 +1413,8 @@ test('the discord gateway connects through the CONNECT proxy the environment con
   assert.equal(await until(() => statuses.some(s => s.state === 'ready'), 150), true, 'the bot reaches ready through the tunnel')
   assert.equal(await until(() => proxy.connects.length >= 1, 40), true, 'the gateway socket went through CONNECT')
   assert.equal(proxy.connects[0].authority, `gw-proxied.test:${port}`)
-  assert.equal(await until(() => server.connections.length >= 1, 40), true, 'exactly the tunneled connection reached the gateway')
-  assert.equal(server.connections.length, 1, 'no parallel direct connection exists — direct could not even resolve the name')
+  assert.equal(await until(() => gatewayUpgrades(server).length >= 1, 40), true, 'exactly the tunneled connection reached the gateway')
+  assertSingleGatewayDial(server, tracked.dials)
 })
 
 test('a fatal close over the CONNECT tunnel is classified fatal inside the bounded window and never reconnects (production ws path)', async (t) => {
@@ -1386,8 +1446,9 @@ test('a fatal close over the CONNECT tunnel is classified fatal inside the bound
   const port = server.server.address().port
   withProxyEnv(t, { http_proxy: proxy.url, https_proxy: proxy.url, no_proxy: '' })
 
+  const tracked = await trackedDiscordEnv(port, proxiedDiscordEnv(port))
   const statuses = []
-  const handle = discord.connect({ token: 'tok' }, proxiedDiscordEnv(port), {
+  const handle = discord.connect({ token: 'tok' }, tracked.env, {
     onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status),
   })
   t.after(() => handle.stop())
@@ -1402,7 +1463,7 @@ test('a fatal close over the CONNECT tunnel is classified fatal inside the bound
   assert.match(statuses.find(s => s.state === 'error')?.error ?? '', /4004/, 'the real close code survived the tunnel teardown')
   assert.equal(await until(() => first.ended, 60), true, 'the tunneled transport was terminated, not left blackholed')
   await sleep(600)
-  assert.equal(server.connections.length, 1, 'no reconnect is ever dialed after the fatal verdict')
+  assertSingleGatewayDial(server, tracked.dials)
   assert.equal(proxy.connects.length, 1, 'and no second tunnel was opened either')
 })
 
@@ -1427,7 +1488,7 @@ test('no_proxy bypass leaves the gateway direct, which fails fast on the unresol
   // never opens a tunnel and never reaches the gateway.
   await sleep(800)
   assert.equal(proxy.connects.length, 0, 'the bypassed host never went through the proxy')
-  assert.equal(server.connections.length, 0, 'and never reached the gateway either')
+  assert.equal(gatewayUpgrades(server).length, 0, 'and never reached the gateway either')
   assert.equal(statuses.some(s => s.state === 'ready'), false)
   assert.equal(statuses.some(s => s.state === 'connecting'), true, 'the adapter keeps retrying direct, as configured')
 })
