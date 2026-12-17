@@ -155,6 +155,8 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     openExchange: (a, b) => { if (a && b) ui.set(state => ({ ...state, exchange: [a, b] })) },
     openVoice: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: null, menu: null })) },
     openMossLive: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: 'moss-live', menu: null })) },
+    setMossLiveMode: mode => ui.set(state => (state.voice && state.voiceMode?.startsWith('moss-live') && ['moss-live', 'moss-live-floating', 'moss-live-immersive'].includes(mode)
+      ? { ...state, voiceMode: mode } : state)),
     mossLiveStatus: id => call('speech-live-status', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     prepareMossLive: id => call('speech-live-prepare', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     closeVoice: () => { ui.set(state => (state.voice ? { ...state, voice: null, voiceMode: null } : state)) },
@@ -1531,6 +1533,7 @@ export function assembleTeamActions({
     referenceChat: (sessionId, arg) => host.referenceChat?.(sessionId, arg),
 
     speech: () => host.speech?.(),
+    mossLiveCallOwner: () => host.mossLiveCallOwner?.(),
     createMossLive: (config, callbacks) => host.createMossLive?.(config, callbacks),
     voiceSetup: providerId => host.voiceSetup?.(providerId) ?? null,
     closingReply: (sessionId, turn) => host.closingReply?.(sessionId, turn),

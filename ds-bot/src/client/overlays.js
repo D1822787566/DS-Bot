@@ -257,7 +257,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
     ui.voice ? h(OverlayBoundary, {
       name: 'voice', reset: ui.voice,
       onDismiss: () => actions.closeVoice?.(), actions,
-    }, createPortal(h(ui.voiceMode === 'moss-live' ? MossLiveMode : VoiceMode, { key: `${ui.voice}:${ui.voiceMode ?? 'classic'}`, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body)) : null,
+    }, createPortal(h(ui.voiceMode?.startsWith('moss-live') ? MossLiveMode : VoiceMode, { key: `${ui.voice}:${ui.voiceMode ?? 'classic'}`, mode: ui.voiceMode, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body)) : null,
     menu ? h(OverlayBoundary, {
       name: 'menu', active: !menuLeaving, notify: !menuLeaving,
       reset: `${menu.kind ?? ''}:${menu.id}:${menu.x}:${menu.y}`,

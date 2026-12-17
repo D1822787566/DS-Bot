@@ -4,7 +4,7 @@
 
 | 事项主题 | 所属项目模块 | 关联方案 | 决策记录 | 简短状态与继续入口 |
 |---|---|---|---|---|
-| MOSS-Live 接入与共用记忆（MLM） | ds-bot/ | [接入分析](../development/items/moss-live-shared-memory.md) | [MLM](items/moss-live-shared-memory.md) | MLM-D42：入口与可信记忆集成，统一历史/委派开发中，事件保留取舍待答 |
+| MOSS-Live 接入与共用记忆（MLM） | ds-bot/ | [接入分析](../development/items/moss-live-shared-memory.md) | [MLM](items/moss-live-shared-memory.md) | MLM-D46：学习事件工具与三种语音界面已接入；任务产物展示、全量门禁和真实验收待完成 |
 | Windows 测试基线修复（WTB） | ds-bot/ | [基线修复](../development/items/windows-test-baseline.md) | [WTB](items/windows-test-baseline.md) | WTB-D11：完成，全量10586通过/84原skip，mock55通过 |
 
 参考 [文档治理](../DOCUMENTATION_GOVERNANCE.md) 和 [项目导航](../PROJECTS.md)。

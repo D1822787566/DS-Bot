@@ -1208,6 +1208,11 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-pane[data-moss-live] form{display:flex;flex-shrink:0;gap:8px;max-width:100%;width:100%}
 .bt-voice-pane[data-moss-live] form .bt-input{min-width:0;flex:1}
 .bt-voice-pane[data-moss-live] .bt-voice-bar{flex-shrink:0;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;box-sizing:border-box;padding:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.bt-moss-live-modes{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin:2px 0}
+.bt-voice-pane[data-moss-live-mode=moss-live-floating]{align-items:flex-end;justify-content:flex-end}
+.bt-voice-pane[data-moss-live-mode=moss-live-floating] .bt-voice-stage{max-width:380px;min-width:min(380px,100%);border:1px solid var(--bt-line-2);border-radius:18px;background:var(--bt-card);box-shadow:var(--dsw-elevation-panel,var(--bt-glass-shadow))}
+.bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-stage{max-width:none;width:100%;padding:clamp(20px,5vw,64px)}
+.bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-orb{width:clamp(160px,30vh,320px);height:clamp(160px,30vh,320px)}
 .bt-voice-btn{position:relative;width:52px;height:52px;border-radius:50%;border:0;background:var(--bt-hover);color:var(--bt-ink);display:grid;place-items:center;cursor:pointer;transition:background-color .15s ease,transform .12s ease}
 .bt-voice-btn:hover{background:var(--bt-active)}
 .bt-voice-btn:active{transform:scale(.94)}

@@ -62,7 +62,7 @@ test('mount only checks status; canonical voice surface does not connect or enab
   const h = setup()
   h.render(); await h.settle()
   assert.deepEqual(h.calls, [['status', 'chat']])
-  assert.equal(h.tree.props.className, 'bt-pane bt-voice-pane')
+  assert.equal(h.tree.props.className, 'bt-pane bt-voice-pane bt-moss-live-inline')
   assert.equal(all(h.tree, n => n.type === 'dialog')[0].props.variant, 'stage')
   assert.match(text(h.tree), /Background tasks are not available in this call/)
   assert.equal(h.button('Turn microphone on').props.disabled, true)

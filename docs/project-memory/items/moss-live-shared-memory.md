@@ -292,6 +292,12 @@
 - [代码证据] 视觉提醒控制已允许通过 runtime 的受信 screen control，仍与屏幕共享分离、默认关闭；controller/runtime/host 与浏览器 mock 定向组合通过。阶段四 host/task 组合 96/96 通过，最终 smoke `mlm-final-entry-g` 55/55 通过，未使用真实 MOSS、Key、设备或正式数据。
 - [代码证据] `npm run build` 与 client 生成物检查通过；lint 当前仍有既有仓库告警，已修复本轮新增 call-owner 未使用变量。全量 app 门禁及完整 ds-bot 门禁尚未收口，不能据定向结果宣称整体验收完成。
 
+### MLM-D46 — 2026-12-17 学习事件工具与三种语音界面
+
+- [代码证据] `dsbot_record_learning_event` 与 `dsbot_forget_learning_event` 已加入受信 MOSS function-call 工具。写入必须携带可信用户 voice journal 的 call/row/version 引用；助手发言不能作为证据。遗忘返回事件/派生进度删除且原聊天保留的明确范围。工具、学习 ledger 与相关 host 定向组合 87/87 通过。
+- [代码证据] `MossLiveMode` 支持聊天内嵌、悬浮和沉浸式三种显示模式，切换只改变显示载体，不断开通话、不改变麦克风/屏幕权限；模式控件复用既有 Dialog/按钮载体。浏览器布局、locale 和 view 定向 30/30 通过。
+- [未完成] 任务产物尚未自动关联既有工作台展示；app 全量基线失败、最终完整门禁及真实 MOSS/设备验收仍未完成。不能据此宣称阶段五整体交付。
+
 ## 推进状态
 
 D01—D02 基于本地源码提交 `5696a135b68bc12a58cf32a0ef8beb1e2bff0cff` 读取了 `src/host/memory*`、`src/host/api/*`、`src/client/voice.js`、桌面语音挂载入口以及相关测试和设计文档；没有读写真实 DSH 数据或启用运行服务。

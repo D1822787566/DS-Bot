@@ -11,7 +11,7 @@ const empty = sessionId => ({ sessionId, status: null, snapshot: { state: 'disco
 const safely = operation => { try { Promise.resolve(operation()).catch(() => {}) } catch { /* teardown must not block closing */ } }
 const STATES = { disconnected: 'Disconnected', ready: 'Connected', closing: 'Ending call…', closed: 'Call ended', failed: 'Realtime voice is unavailable' }
 
-export function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
+export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'moss-live' }) {
   const bot = roster.byId[sessionId]
   const name = bot?.name ?? t('Bot')
   const [model, setModel] = useState(() => empty(sessionId))
@@ -230,8 +230,10 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
   const canStartFresh = !view.busy && view.attempted && !ready && ['disconnected', 'failed', 'closed'].includes(snapshot.state)
     && !view.status?.readOnly && view.status?.available === true && view.status.configured === true
   const status = view.busy ? t('Connecting…') : !view.status ? t('Loading…') : !view.status.available ? t('Realtime voice is unavailable') : view.status.readOnly ? t('This session is read-only') : !view.status.configured ? t('Set up MOSS-Live credentials to connect') : t(STATES[snapshot.state] ?? 'Connecting…')
-  return h('div', { className: 'bt-pane bt-voice-pane', 'data-moss-live': true, style: { left: paneLeft, ...(view.status?.theme ? { '--bt-moss-color': inkFill(view.status.theme) } : {}) } },
-    h(Dialog, { variant: 'stage', label: t('Realtime voice with {name}', { name }), onClose: close, registerEscape: false, dismiss: 'none', className: 'bt-voice-stage', dataAttrs: { 'data-phase': enabled ? 'listening' : 'paused' } },
+  const displayMode = ['moss-live', 'moss-live-floating', 'moss-live-immersive'].includes(mode) ? mode : 'moss-live'
+  const setMode = next => actions.setMossLiveMode?.(next)
+  return h('div', { className: `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice('moss-live'.length).replace('-', '') || 'inline'}`, 'data-moss-live': true, 'data-moss-live-mode': displayMode, style: { left: paneLeft, ...(view.status?.theme ? { '--bt-moss-color': inkFill(view.status.theme) } : {}) } },
+    h(Dialog, { variant: 'stage', label: t('Realtime voice with {name}', { name }), onClose: close, registerEscape: false, dismiss: 'none', className: 'bt-voice-stage', dataAttrs: { 'data-phase': enabled ? 'listening' : 'paused', 'data-mode': displayMode } },
       h('div', { className: 'bt-voice-orb' },
         h('span', { className: 'bt-voice-ring', 'aria-hidden': true }),
         h('span', { className: 'bt-voice-ring bt-voice-ring-2', 'aria-hidden': true }),
@@ -239,6 +241,10 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
       h('div', { className: 'bt-voice-name' }, h(SelectMenu, { label: t('Speaking Bot'), value: sessionId,
         options: Object.entries(roster.byId).filter(([, value]) => value?.id && !value.roomId).map(([id, value]) => ({ value: id, label: value.name ?? t('Bot') })), onChange: switchBot })),
       h('div', { className: 'bt-voice-status', role: 'status' }, status),
+      h('div', { className: 'bt-moss-live-modes', role: 'group', 'aria-label': t('Voice interface') },
+        [['moss-live', 'Chat'], ['moss-live-floating', 'Floating'], ['moss-live-immersive', 'Immersive']].map(([value, label]) =>
+          h('button', { key: value, type: 'button', className: 'bt-soft', 'aria-pressed': displayMode === value, onClick: () => setMode(value) }, t(label))),
+      ),
       h('p', { className: 'bt-note' }, t('Background tasks are not available in this call')),
       view.transcriptVisible ? h('div', { ref: transcript, className: 'bt-list', 'aria-label': t('Call transcript'), role: 'log', 'aria-live': 'polite' },
         (snapshot.transcripts ?? []).filter(row => ['user', 'assistant'].includes(row.role) && typeof row.text === 'string' && row.text).map((row, index) =>

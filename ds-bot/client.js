@@ -55,6 +55,10 @@ var init_zh = __esm({
       "From Bot character": "跟随 Bot 形象",
       "Realtime voice": "实时语音",
       "Realtime voice (MOSS)": "实时语音（MOSS）",
+      "Voice interface": "语音界面",
+      "Chat": "聊天",
+      "Floating": "悬浮",
+      "Immersive": "沉浸式",
       "Automatic choices use the verified public voices and keep the saved result.": "自动选择使用已核实的公开音色，并保留保存的结果。",
       "MOSS voice ID": "MOSS 音色 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "请使用你的 MOSS 账户可用的音色 ID。此处不会播放试听。",
@@ -4245,6 +4249,10 @@ var init_ja = __esm({
       "From Bot character": "Bot のキャラクターに合わせる",
       "Realtime voice": "リアルタイム音声",
       "Realtime voice (MOSS)": "リアルタイム音声（MOSS）",
+      "Voice interface": "音声インターフェース",
+      "Chat": "チャット",
+      "Floating": "フローティング",
+      "Immersive": "没入型",
       "Automatic choices use the verified public voices and keep the saved result.": "確認済みの公開音声から自動選択し、保存した結果を維持します。",
       "MOSS voice ID": "MOSS 音声 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "MOSS アカウントで利用できる音声 ID を指定してください。ここでは試聴しません。",
@@ -8872,6 +8880,10 @@ var init_ko = __esm({
       "From Bot character": "Bot 캐릭터 따르기",
       "Realtime voice": "실시간 음성",
       "Realtime voice (MOSS)": "실시간 음성(MOSS)",
+      "Voice interface": "음성 인터페이스",
+      "Chat": "채팅",
+      "Floating": "플로팅",
+      "Immersive": "몰입형",
       "Automatic choices use the verified public voices and keep the saved result.": "확인된 공개 음성에서 자동 선택하고 저장된 결과를 유지합니다.",
       "MOSS voice ID": "MOSS 음성 ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "MOSS 계정에서 사용할 수 있는 음성 ID를 입력하세요. 여기서는 미리 듣기를 재생하지 않습니다.",
@@ -13544,6 +13556,10 @@ var init_es = __esm({
       "From Bot character": "Seguir al personaje del Bot",
       "Realtime voice": "Voz en tiempo real",
       "Realtime voice (MOSS)": "Voz en tiempo real (MOSS)",
+      "Voice interface": "Interfaz de voz",
+      "Chat": "Chat",
+      "Floating": "Flotante",
+      "Immersive": "Inmersiva",
       "Automatic choices use the verified public voices and keep the saved result.": "La selección automática usa voces públicas verificadas y conserva el resultado guardado.",
       "MOSS voice ID": "ID de voz de MOSS",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Usa un ID de voz disponible en tu cuenta de MOSS. Aquí no se reproduce una muestra.",
@@ -18216,6 +18232,10 @@ var init_fr = __esm({
       "From Bot character": "Selon le personnage du Bot",
       "Realtime voice": "Voix en temps réel",
       "Realtime voice (MOSS)": "Voix en temps réel (MOSS)",
+      "Voice interface": "Interface vocale",
+      "Chat": "Chat",
+      "Floating": "Flottante",
+      "Immersive": "Immersive",
       "Automatic choices use the verified public voices and keep the saved result.": "La sélection automatique utilise des voix publiques vérifiées et conserve le choix enregistré.",
       "MOSS voice ID": "ID de voix MOSS",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Utilisez un ID de voix disponible sur votre compte MOSS. Aucun aperçu n’est lu ici.",
@@ -22843,6 +22863,10 @@ var init_de = __esm({
       "From Bot character": "Bot-Charakter übernehmen",
       "Realtime voice": "Echtzeit-Sprache",
       "Realtime voice (MOSS)": "Echtzeit-Sprache (MOSS)",
+      "Voice interface": "Sprachoberfläche",
+      "Chat": "Chat",
+      "Floating": "Schwebend",
+      "Immersive": "Immersiv",
       "Automatic choices use the verified public voices and keep the saved result.": "Die automatische Auswahl nutzt geprüfte öffentliche Stimmen und behält das gespeicherte Ergebnis bei.",
       "MOSS voice ID": "MOSS-Stimmen-ID",
       "Use a voice ID available to your MOSS account. No preview is played here.": "Verwende eine Stimmen-ID, die deinem MOSS-Konto zur Verfügung steht. Hier wird keine Hörprobe abgespielt.",
@@ -37324,7 +37348,7 @@ var moss_live_view_exports = {};
 __export(moss_live_view_exports, {
   MossLiveMode: () => MossLiveMode
 });
-function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
+function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live" }) {
   const bot = roster.byId[sessionId];
   const name = bot?.name ?? t("Bot");
   const [model, setModel] = (0, import_react10.useState)(() => empty(sessionId));
@@ -37571,12 +37595,14 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
   const canConnect = !view.busy && !ready && !["closing", "closed"].includes(snapshot.state) && !view.status?.readOnly && view.status?.available === true && view.status.configured === true && Boolean(view.status.config);
   const canStartFresh = !view.busy && view.attempted && !ready && ["disconnected", "failed", "closed"].includes(snapshot.state) && !view.status?.readOnly && view.status?.available === true && view.status.configured === true;
   const status = view.busy ? t("Connecting…") : !view.status ? t("Loading…") : !view.status.available ? t("Realtime voice is unavailable") : view.status.readOnly ? t("This session is read-only") : !view.status.configured ? t("Set up MOSS-Live credentials to connect") : t(STATES2[snapshot.state] ?? "Connecting…");
+  const displayMode = ["moss-live", "moss-live-floating", "moss-live-immersive"].includes(mode) ? mode : "moss-live";
+  const setMode = (next) => actions.setMossLiveMode?.(next);
   return (0, import_react10.createElement)(
     "div",
-    { className: "bt-pane bt-voice-pane", "data-moss-live": true, style: { left: paneLeft, ...view.status?.theme ? { "--bt-moss-color": inkFill(view.status.theme) } : {} } },
+    { className: `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice("moss-live".length).replace("-", "") || "inline"}`, "data-moss-live": true, "data-moss-live-mode": displayMode, style: { left: paneLeft, ...view.status?.theme ? { "--bt-moss-color": inkFill(view.status.theme) } : {} } },
     (0, import_react10.createElement)(
       Dialog,
-      { variant: "stage", label: t("Realtime voice with {name}", { name }), onClose: close, registerEscape: false, dismiss: "none", className: "bt-voice-stage", dataAttrs: { "data-phase": enabled ? "listening" : "paused" } },
+      { variant: "stage", label: t("Realtime voice with {name}", { name }), onClose: close, registerEscape: false, dismiss: "none", className: "bt-voice-stage", dataAttrs: { "data-phase": enabled ? "listening" : "paused", "data-mode": displayMode } },
       (0, import_react10.createElement)(
         "div",
         { className: "bt-voice-orb" },
@@ -37591,6 +37617,11 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions }) {
         onChange: switchBot
       })),
       (0, import_react10.createElement)("div", { className: "bt-voice-status", role: "status" }, status),
+      (0, import_react10.createElement)(
+        "div",
+        { className: "bt-moss-live-modes", role: "group", "aria-label": t("Voice interface") },
+        [["moss-live", "Chat"], ["moss-live-floating", "Floating"], ["moss-live-immersive", "Immersive"]].map(([value, label]) => (0, import_react10.createElement)("button", { key: value, type: "button", className: "bt-soft", "aria-pressed": displayMode === value, onClick: () => setMode(value) }, t(label)))
+      ),
       (0, import_react10.createElement)("p", { className: "bt-note" }, t("Background tasks are not available in this call")),
       view.transcriptVisible ? (0, import_react10.createElement)(
         "div",
@@ -44824,6 +44855,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
     openMossLive: (id) => {
       if (id) ui.set((state) => ({ ...state, voice: id, voiceMode: "moss-live", menu: null }));
     },
+    setMossLiveMode: (mode) => ui.set((state) => state.voice && state.voiceMode?.startsWith("moss-live") && ["moss-live", "moss-live-floating", "moss-live-immersive"].includes(mode) ? { ...state, voiceMode: mode } : state),
     mossLiveStatus: (id) => call2("speech-live-status", { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     prepareMossLive: (id) => call2("speech-live-prepare", { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     closeVoice: () => {
@@ -49263,6 +49295,11 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-pane[data-moss-live] form{display:flex;flex-shrink:0;gap:8px;max-width:100%;width:100%}
 .bt-voice-pane[data-moss-live] form .bt-input{min-width:0;flex:1}
 .bt-voice-pane[data-moss-live] .bt-voice-bar{flex-shrink:0;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;box-sizing:border-box;padding:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.bt-moss-live-modes{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin:2px 0}
+.bt-voice-pane[data-moss-live-mode=moss-live-floating]{align-items:flex-end;justify-content:flex-end}
+.bt-voice-pane[data-moss-live-mode=moss-live-floating] .bt-voice-stage{max-width:380px;min-width:min(380px,100%);border:1px solid var(--bt-line-2);border-radius:18px;background:var(--bt-card);box-shadow:var(--dsw-elevation-panel,var(--bt-glass-shadow))}
+.bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-stage{max-width:none;width:100%;padding:clamp(20px,5vw,64px)}
+.bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-orb{width:clamp(160px,30vh,320px);height:clamp(160px,30vh,320px)}
 .bt-voice-btn{position:relative;width:52px;height:52px;border-radius:50%;border:0;background:var(--bt-hover);color:var(--bt-ink);display:grid;place-items:center;cursor:pointer;transition:background-color .15s ease,transform .12s ease}
 .bt-voice-btn:hover{background:var(--bt-active)}
 .bt-voice-btn:active{transform:scale(.94)}
@@ -124458,7 +124495,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
       reset: ui.voice,
       onDismiss: () => actions.closeVoice?.(),
       actions
-    }, (0, import_react_dom25.createPortal)((0, import_react144.createElement)(ui.voiceMode === "moss-live" ? MossLiveMode : VoiceMode, { key: `${ui.voice}:${ui.voiceMode ?? "classic"}`, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body)) : null,
+    }, (0, import_react_dom25.createPortal)((0, import_react144.createElement)(ui.voiceMode?.startsWith("moss-live") ? MossLiveMode : VoiceMode, { key: `${ui.voice}:${ui.voiceMode ?? "classic"}`, mode: ui.voiceMode, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body)) : null,
     menu ? (0, import_react144.createElement)(OverlayBoundary, {
       name: "menu",
       active: !menuLeaving,

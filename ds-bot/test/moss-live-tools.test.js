@@ -17,10 +17,30 @@ function fixture(t, overrides = {}) {
   return { handle, sent, calls, invalidate: () => { active = false } }
 }
 
-test('tools expose only scoped read operations, never arbitrary execution or memory-panel writes', () => {
-  assert.deepEqual(MOSS_LIVE_TOOLS.map(tool => tool.name), ['dsbot_read_memory', 'dsbot_read_chat'])
-  assert.ok(MOSS_LIVE_TOOLS.every(tool => tool.read_only === true && tool.execution_mode === 'sync'))
+test('tools expose scoped memory/history reads and explicit learning writes only', () => {
+  assert.deepEqual(MOSS_LIVE_TOOLS.map(tool => tool.name), ['dsbot_read_memory', 'dsbot_read_chat', 'dsbot_record_learning_event', 'dsbot_forget_learning_event'])
+  assert.ok(MOSS_LIVE_TOOLS.every(tool => tool.execution_mode === 'sync'))
+  assert.equal(MOSS_LIVE_TOOLS[0].read_only, true)
+  assert.equal(MOSS_LIVE_TOOLS[1].read_only, true)
+  assert.equal(MOSS_LIVE_TOOLS[2].read_only, false)
+  assert.equal(MOSS_LIVE_TOOLS[3].read_only, false)
   assert.ok(MOSS_LIVE_TOOLS.every(tool => !JSON.stringify(tool.parameters).includes('botId')))
+})
+
+test('learning writes require exact trusted evidence and forgetting reports chat retention', async t => {
+  const saved = [], forgotten = []
+  const f = fixture(t, {
+    recordMossLiveLearningEvent: async (botId, event) => { saved.push([botId, event]); return { eventId: event.eventId, topic: event.topic, kind: event.kind } },
+    forgetMossLiveLearning: async (botId, id) => { forgotten.push([botId, id]); return true },
+  })
+  f.handle.receive(event('learn', 'dsbot_record_learning_event', JSON.stringify({ event_id: 'e1', topic: 'calculus', kind: 'progress', text: 'Learned limits', occurred_at: 1,
+    evidence: [{ call_id: 'call', row_id: 'row', version: 1 }] })))
+  await tick()
+  assert.deepEqual(saved[0][0], 'bot')
+  assert.deepEqual(saved[0][1].evidence, [{ callId: 'call', rowId: 'row', version: 1 }])
+  f.handle.receive(event('forget', 'dsbot_forget_learning_event', JSON.stringify({ event_id: 'e1' })))
+  await tick()
+  assert.deepEqual(forgotten, [['bot', 'e1']])
 })
 
 test('one call executes once; result acknowledgement precedes a correlated continuation', async t => {
