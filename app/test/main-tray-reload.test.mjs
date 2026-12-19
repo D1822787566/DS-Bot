@@ -8,6 +8,7 @@ import { state as hostState } from './helpers/fake-host-process.mjs'
 import { handOff, startApp, teamWindows, trayMenu, waitFor, window } from './helpers/app-harness.mjs'
 import { installHooks } from './helpers/register.mjs'
 import { minidump } from './helpers/minidump.mjs'
+import { redactor } from '../src/logs.mjs'
 
 await installHooks()
 
@@ -217,7 +218,8 @@ test('a crashed team renderer names its crash dump in the log', async () => {
   writeFileSync(file, minidump(4242))
   // The GPU process went down a moment later: its dump is not the renderer's.
   setTimeout(() => { writeFileSync(join(dir, 'reports', 'gpu-3241.dmp'), minidump(9999)) }, 20)
-  await waitFor(() => log().includes(`main renderer crash dump ${file}`), 'log the crash dump', 5000)
+  const loggedFile = redactor()(file)
+  await waitFor(() => log().includes(`main renderer crash dump ${loggedFile}`), 'log the crash dump', 5000)
   assert.doesNotMatch(log(), /crash dump .*gpu-3241\.dmp/u)
   loaded()
 })

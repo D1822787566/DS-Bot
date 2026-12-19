@@ -2625,6 +2625,10 @@ function createWindow() {
       void crashDumps.waitFor(goneAt, { pid: rendererPid }).then((file) => {
         if (file !== undefined) console.warn(`DS Bot: main renderer crash dump ${file}`)
         else if (crashDumps.dir !== undefined) console.warn('DS Bot: main renderer left no crash dump')
+        // The crash report is often written just after the renderer event. Flush
+        // this diagnostic immediately so recovery tooling and the user-facing log
+        // agree on the report path before the next reload starts.
+        logs?.flush?.()
       })
     }
     rendererPid = 0

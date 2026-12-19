@@ -302,7 +302,7 @@
 
 - [代码证据] `moss-live-learning.js` 监听可信 voice journal durable 事件，对用户明确的“今天/昨天/明天学习”表述按用户时区生成 progress/plan 事件；事件 ID 按日期、主题和证据稳定去重，跨日不合并，助手文本不触发。学习事件隔离测试 3/3 通过。
 - [代码证据] 任务 Run 的状态和 `output.deliverables` 经过宿主 task session 投影到受信 renderer；语音界面展示进行中、等待人工、完成/失败和交付文件名，不把任务状态伪造成 MOSS transcript。task session/runtime/view 定向组合 25/25 与 47/47 通过。
-- [代码证据] 最新 ds-bot 构建、client 生成物检查、治理检查和 lint（仅既有 warning）通过；隔离 smoke `mlm-final-entry-h` 最新 55/55，通过后确认 53217/58917 无监听。app 全量 1770 项为 1748 通过、20 跳过、2 项既有 `main-tray-reload` 日志/恢复时序失败；真实 MOSS/设备未验收。
+- [代码证据] 最新 ds-bot 构建、client 生成物检查、治理检查和 lint（仅既有 warning）通过；隔离 smoke `mlm-final-entry-h` 最新 55/55，通过后确认 53217/58917 无监听。app 串行全量门禁 1770 项为 1750 通过、20 跳过、0 失败；真实 MOSS/设备未验收。
 - [版本状态] 实现已提交为 `fd21b17e8`（此前包含核心闭环的 `08e254214`），工作区干净；推送 `origin/main` 再次因当前环境无法连接 GitHub 代理而失败，远端仍为 `dc6fa94a0`。恢复网络后继续入口为本分支 HEAD，先重试非强制推送并核对远端 SHA。
 
 ### MLM-D48 — 2026-12-17 视觉提醒与屏幕共享边界复核
