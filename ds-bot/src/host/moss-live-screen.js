@@ -16,6 +16,7 @@ export function createMossLiveScreenRelay({ valid, upstream, local, setTimer = s
     if (current()) local({ kind: 'screen-error', code: 'screen_unavailable' })
   }
   return {
+    get enabled() { return enabled },
     audio(bytes) {
       if (!tagged) return bytes
       const frame = new Uint8Array(bytes.length + 1); frame.set(bytes, 1); return frame

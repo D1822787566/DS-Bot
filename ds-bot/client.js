@@ -29978,6 +29978,14 @@ function createMossLiveController(config, {
     screenGeneration++;
     screenStarting = false;
     screenEnabled = false;
+    if (visualRemindersEnabled && runtime?.snapshot().state === "ready") {
+      try {
+        runtime.screenControl({ action: "screen.reminders", enabled: false });
+      } catch {
+      }
+      visualRemindersEnabled = false;
+      visualRemindersBusy = false;
+    }
     try {
       Promise.resolve(revokeScreenPicker()).catch(() => {
       });

@@ -27,6 +27,10 @@ export function createMossLiveController(config, { onState = () => {}, onError =
   const stopScreen = (forget = false) => {
     const disable = screenEnabled
     screenGeneration++; screenStarting = false; screenEnabled = false
+    if (visualRemindersEnabled && runtime?.snapshot().state === 'ready') {
+      try { runtime.screenControl({ action: 'screen.reminders', enabled: false }) } catch { /* disconnect revokes policy */ }
+      visualRemindersEnabled = false; visualRemindersBusy = false
+    }
     try { Promise.resolve(revokeScreenPicker()).catch(() => {}) } catch { /* picker already closed */ }
     cancelNegotiation(forget)
     if (disable && runtime?.snapshot().state === 'ready') {

@@ -26,12 +26,15 @@ test('screen negotiation is explicit and never starts billing or captures a devi
 })
 test('only explicit enabled negotiated screen sends video.state with no system audio', t => {
   const f = fixture(t)
+  assert.equal(f.relay.enabled, false)
   assert.equal(f.relay.client({ action: 'screen.state', enabled: true }), false)
   f.negotiate()
   assert.equal(f.relay.client({ action: 'screen.state', enabled: true, audio: true, source: 'camera' }), false)
   assert.equal(f.relay.client({ action: 'screen.state', enabled: true }), true)
+  assert.equal(f.relay.enabled, true)
   assert.deepEqual(f.upstream.at(-1), { action: 'video.state', source: 'screen', enabled: true, audio: false })
   f.relay.client({ action: 'screen.state', enabled: false })
+  assert.equal(f.relay.enabled, false)
   assert.deepEqual(f.upstream.at(-1), { action: 'video.state', source: 'screen', enabled: false, audio: false })
 })
 test('uplink tagged audio remains tagged after screen stops; downlink audio is never rewritten', t => {

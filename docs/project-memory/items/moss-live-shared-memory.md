@@ -305,6 +305,11 @@
 - [代码证据] 最新 ds-bot 构建、client 生成物检查、治理检查和 lint（仅既有 warning）通过；隔离 smoke `mlm-final-entry-h` 最新 55/55，通过后确认 53217/58917 无监听。app 全量 1770 项为 1748 通过、20 跳过、2 项既有 `main-tray-reload` 日志/恢复时序失败；真实 MOSS/设备未验收。
 - [版本状态] 实现已提交为 `08e254214`，工作区干净；推送 `origin/main` 再次因当前环境无法连接 GitHub 代理而失败，远端仍为 `dc6fa94a0`。恢复网络后继续入口为本分支 HEAD，先重试非强制推送并核对远端 SHA。
 
+### MLM-D48 — 2026-12-17 视觉提醒与屏幕共享权限闭环
+
+- [代码证据] Screen relay 暴露实际 enabled 状态；host visual policy 只在屏幕已明确启用时接受 `screen.reminders=true`，屏幕停止/断线时 controller 先撤销提醒策略并清理本地状态。屏幕/host/visual 定向组合 73/73 通过。
+- [范围说明] 这一步只收紧既有最小权限，不开启真实采集、不改变 Bot browser/guest 禁止采集边界；真实屏幕验收仍需用户另行配合。
+
 ## 推进状态
 
 D01—D02 基于本地源码提交 `5696a135b68bc12a58cf32a0ef8beb1e2bff0cff` 读取了 `src/host/memory*`、`src/host/api/*`、`src/client/voice.js`、桌面语音挂载入口以及相关测试和设计文档；没有读写真实 DSH 数据或启用运行服务。

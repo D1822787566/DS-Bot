@@ -393,7 +393,7 @@ export function install(rt, options = {}) {
       upstream: value => send(lease, lease.upstream, value instanceof Uint8Array ? value : JSON.stringify(value)),
       local: value => send(lease, lease.transport, JSON.stringify(value)) })
     lease.visual = createMossLiveVisualPolicy({ instructions: lease.config.instructions,
-      valid: () => valid(lease) && lease.phase === 'ready',
+      valid: () => valid(lease) && lease.phase === 'ready' && lease.screen?.enabled === true,
       send: value => send(lease, lease.upstream, JSON.stringify(value)),
       local: value => send(lease, lease.transport, JSON.stringify(value)),
       onFailure: () => {},
