@@ -24,6 +24,19 @@ const containErrors = socket => {
   // contained after the operation's temporary listeners have been removed.
   socket.addEventListener('error', () => {})
 }
+async function fallbackCredential(rt) {
+  try {
+    await rt.loadSecrets?.()
+    const value = rt.secretValue?.(KEY)
+    return typeof value === 'string' && value.trim() !== '' ? { value } : undefined
+  } catch { return undefined }
+}
+async function hostCredential(rt, store) {
+  try {
+    if ((await store?.describe?.(KEY))?.configured === true) return await store.resolve(KEY)
+  } catch { /* try the DS Bot host vault below */ }
+  return fallbackCredential(rt)
+}
 const closeSocket = socket => {
   containErrors(socket)
   try { socket?.close(1000, 'Realtime connection closed') } catch { /* already closed */ }
@@ -102,6 +115,7 @@ export function install(rt, options = {}) {
   rt.mossLiveStatus = async () => {
     let configured = false
     try { configured = (await serviceOf(ctx, 'credentials')?.describe(KEY))?.configured === true } catch { /* no credential metadata */ }
+    if (!configured) configured = (await fallbackCredential(rt)) !== undefined
     return { available: supported(), configured }
   }
   const valid = lease => {
@@ -380,8 +394,7 @@ export function install(rt, options = {}) {
     if (body.sessionId) await saved.historyReady
     if (!valid(lease)) throw new Error('Invalid lease')
     const credentials = serviceOf(ctx, 'credentials')
-    if ((await credentials?.describe(KEY))?.configured !== true || !valid(lease)) throw new Error('No credential')
-    const credential = await credentials.resolve(KEY)
+    const credential = await hostCredential(rt, credentials)
     if (!valid(lease) || typeof credential?.value !== 'string' || !credential.value.trim()) throw new Error('No credential')
     if (typeof rt.openMossLiveHistory !== 'function') throw new Error('History unavailable')
     lease.history = rt.openMossLiveHistory({ botId: lease.botId, chatSessionId: lease.chatId, sessionId: body.sessionId,

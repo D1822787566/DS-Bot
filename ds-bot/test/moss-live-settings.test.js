@@ -56,6 +56,7 @@ test('voice history is a scoped authenticated reader and cannot expand to anothe
   assert.equal(calls.length, 1)
 })
 
+
 test('capture script uses the fixed generated asset and same-origin JS MIME without arbitrary path reads', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-worklet-asset-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

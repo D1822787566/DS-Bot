@@ -37,14 +37,14 @@ const fixture = (t, options = {}) => {
   const connection = { browserPeer: peer, allowsRemoteAuthorities: false,
     admitConnection: () => ({ peer, release: async () => {} }) }
   const credentials = {
-    async describe(ref) { keyCalls.push(['describe', ref]); return { configured: true } },
+    async describe(ref) { keyCalls.push(['describe', ref]); return { configured: options.credentialConfigured !== false } },
     async resolve(ref) { keyCalls.push(['resolve', ref]); return { value: 'mock-key-not-real' } },
   }
   const rt = {
     state: { bots: { bot: { id: 'bot', sessionId: 'chat' }, other: { id: 'other', sessionId: 'other-chat' } } },
     chatOwners: new Map([['chat', 'bot'], ['other-chat', 'other']]),
     ctx: { get: name => ({ webServer, connection, credentials })[name], effect(fn) { const dispose = fn(); disposers.push(dispose) } },
-    async load() {}, async refresh() {}, readOnly: () => undefined,
+    async load() {}, async loadSecrets() {}, secretValue: options.secretValue ?? (() => undefined), async refresh() {}, readOnly: () => undefined,
     botOf(id) { return this.state.bots[id] },
     chatOf(id) { return this.state.bots[id]?.sessionId },
     mossLiveConfig: id => ({ ...config, botId: id }),
@@ -291,6 +291,15 @@ test('host status describes a key without resolving it; the live route is exact 
   const f = fixture(t)
   assert.deepEqual(await f.rt.mossLiveStatus(), { available: true, configured: true })
   assert.deepEqual(f.keyCalls, [['describe', 'MOSS_API_KEY']])
+})
+
+test('host accepts the dedicated MOSS key from the DS Bot host vault when DSH credentials are empty', async t => {
+  const f = fixture(t, { credentialConfigured: false, secretValue: name => name === 'MOSS_API_KEY' ? 'mock-vault-key-not-real' : undefined })
+  assert.deepEqual(await f.rt.mossLiveStatus(), { available: true, configured: true })
+  const { wire } = await f.connect()
+  assert.equal(wire.readyState, 1)
+  assert.equal(f.keyCalls.some(call => call[0] === 'resolve'), false)
+  assert.equal(f.opened[0].init.headers.authorization, 'Bearer mock-vault-key-not-real')
 })
 
 for (const denied of ['api-peer', 'non-owner', 'aborted', 'remote-bind', 'remote-authority', 'missing-admission']) {

@@ -333,3 +333,11 @@ D35 最终输入已运行 `node --import ./test/harness-resolve.mjs --test test/
 ## 继续入口
 
 按当前摘要继续，从开发工作树读取MLM-D42及方案“技术可行性与验证顺序”。宿主入口为`src/host/moss-live.js`，身份配置为`moss-live-settings.js`，可信原文为`moss-live-history.js`，后台整理在既有`memory-review.js`和`memory.js`，触发器为`moss-live-review-trigger.js`；`moss-live-chat.js`统一历史与`moss-live-tasks.js`委派适配仍在专项开发。先复核最新集成，再运行全新隔离Windows mock smoke和最终冻结全量；不要把WTB旧绿结果套用到新源码。真实服务和设备验收需另行明确告知配合事项。原E:工作区不是本轮代码入口，禁止覆盖其用户未提交记录。
+
+### MLM-D49 — 2026-12-19 真实 MOSS 连接与凭据兼容修复
+
+- [用户确认] 用户确认 `MOSS_API_KEY` 已在 DS Bot「密钥」页面保存，并手动完成了 MOSS-Live 连接。
+- [代码证据] 真实隔离 Desktop（`.ds-bot-acceptance`）状态从“配置凭据后即可连接”变为“已连接”；用户文本“请用一句话回复：连接测试。”进入 MOSS-Live 统一记录，收到助手语音文本“连接测试。”并在同一时间线显示。未开启麦克风、屏幕共享或视觉提醒。
+- [代码证据] 修正宿主凭据解析：MOSS-Live 先尝试 DSH credentials，若该服务未配置则回退到 DS Bot 受保护 Secrets vault 的 `MOSS_API_KEY`；Key 仍只在宿主解析，不进入页面或模型。新增隔离 host 回归覆盖该回退路径，MOSS host/settings/view 定向 49 项全通过；构建、client 生成物检查、lint 退出 0（lint 保留既有 warning）。
+- [代码证据] app 串行全量最新结果为 1771 项、1747 通过、20 跳过、4 失败；4 项为既有/环境门禁（eager budget 临界超限、Host 测试进程/临时目录清理问题），与本次凭据兼容修复无关；不能写成全量门禁通过。定向 Desktop MOSS 集成与 session-chat 47/47 通过。
+- [未完成] 真实麦克风语音、打断、屏幕共享、视觉提醒、Bot 切换、任务审批/取消及账单尚未验收；当前真实连接只验证文本输入→MOSS 回复→统一历史投影。真实连接产生服务用量。
