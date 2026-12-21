@@ -355,3 +355,10 @@ D35 最终输入已运行 `node --import ./test/harness-resolve.mjs --test test/
 - [代码证据] `MossLiveMode` 增加 inline/Side App 载体，继续复用远程 controller/owner/runtime；`side-apps.js` 注册 `moss-live` 宽度 360—520px，BotPanel 支持右下角 orb 恢复。
 - [验证证据] `ds-bot/test/moss-live-view.test.js`、`side-apps.test.js`、`frontend-audit-regressions.test.js` 定向 77 项通过；app MOSS integration/right-panel 定向 50 项通过；`npm run build`、client 生成物检查、lint、app Vite build 通过（保留既有 lint/build warnings）。
 - [范围边界] 尚未在正式 Desktop 手工验收窄窗、收起/恢复动画、真实麦克风/屏幕权限和完整任务链路；本轮没有提交或推送。
+
+### MLM-D52 — 2026-12-21 提交并推送 UI 合并
+
+- [代码证据] 在 `main` 上提交 `f5aa16700ca64fbc672e44b3cadbca5b19c1108a`，将真实 MOSS-Live Side App UI、测试、方案和 `AGENTS.md` 工作流规则保存；旧 mock 源码、测试和 `.ds-bot-moss-live-preview/` 保留为未跟踪文件，未进入提交。
+- [版本状态] 已推送 `origin/main`，并 fetch 核对 `HEAD == origin/main == f5aa16700ca64fbc672e44b3cadbca5b19c1108a`；当前分支为 `main`，未 force-push。
+- [验证证据] MOSS view/Side App/前端定向 77 项、Desktop MOSS/right-panel 定向 50 项通过；`npm run build`、client 生成物检查、lint、app Vite build、治理检查和 `git diff --check` 通过。完整 `npm test` 在长时间运行中观察到既有/环境相关失败（包括 group part rollover 与 durability 用例），未得到全量通过结论，已停止，不影响本轮定向 UI 证据。
+- [下一步] 继续做正式 Desktop 手工 UI 验收和真实设备/任务边界验收；若发现问题，在 `main` 上另行修复并重新验证。

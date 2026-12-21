@@ -13,7 +13,7 @@
 
 - 当前进展：真实核心已通过 inline `MossLiveMode` 接入统一 `BotPanel` / Side App；`mossLivePanel` 只保存展示状态，真实会话仍由 controller/owner/runtime 管理。右侧让位、收起 orb、恢复同一会话、默认转写已完成代码接线。
 - 停止点：定向测试和构建已通过，但尚未在正式 Desktop 手工验收窄窗、收起/恢复动画、真实设备权限和任务边界。
-- 下一步：先做隔离 Desktop 手工验收，再按结果修正视觉细节并运行完整门禁；不引入旧 mock 状态机。
+- 下一步：UI 合并已提交并推送 `origin/main`（`f5aa16700ca64fbc672e44b3cadbca5b19c1108a`）；先做隔离 Desktop 手工验收，再按结果修正视觉细节并运行完整门禁；不引入旧 mock 状态机。
 
 ## 问题与目标
 
