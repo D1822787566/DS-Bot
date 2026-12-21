@@ -19,6 +19,7 @@ const registry = new Map([
   builtin('workspace', 3, 360, 440, null),
   builtin('canvas', 4, 400, 520, null, { title: 'Canvas', files: true, extensions: ['.html', '.htm'] }),
   builtin('reader', 5, 360, 520, 720, { title: 'Reader', files: true, extensions: ['.md', '.markdown', '.mdx'] }),
+  builtin('moss-live', 6, 360, 400, 520, { title: 'MOSS-Live', label: 'MOSS-Live' }),
 ])
 
 const normWidth = (w) => {

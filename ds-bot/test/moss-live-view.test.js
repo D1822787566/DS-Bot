@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 import { makeStatefulReact } from './stateful-react.js'
 
 const bundled = await build({
-  stdin: { contents: "export { MossLiveMode } from './src/client/moss-live-view.js'", resolveDir: process.cwd() },
+  stdin: { contents: "export { MossLiveMode, MossLiveSideApp } from './src/client/moss-live-view.js'", resolveDir: process.cwd() },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent', external: ['react'],
   plugins: [{ name: 'mock-carriers', setup(bundler) {
     bundler.onResolve({ filter: /^\.\/(mark|overlay-hooks|ui\/(dialog|controls)|i18n)\.js$/ }, args => ({ path: args.path, namespace: 'mock' }))
@@ -19,6 +19,7 @@ const setup = (options = {}) => {
   const fake = makeStatefulReact(), module = { exports: {} }
   new Function('module', 'exports', 'require', code)(module, module.exports, () => fake.React)
   assert.equal(typeof module.exports.MossLiveMode, 'function')
+  assert.equal(typeof module.exports.MossLiveSideApp, 'function')
   const calls = [], controllers = []
   const config = { botId: 'bot', voiceId: 'voice' }
   const actions = {
@@ -66,6 +67,21 @@ test('mount only checks status; canonical voice surface does not connect or enab
   assert.equal(all(h.tree, n => n.type === 'dialog')[0].props.variant, 'stage')
   assert.match(text(h.tree), /Tasks continue in DS Bot and their status appears here/)
   assert.equal(h.button('Turn microphone on').props.disabled, true)
+  h.fake.unmount()
+})
+
+test('Side App rendering keeps the real MOSS session surface inline and collapses without closing it', async () => {
+  const h = setup()
+  h.render({ embedded: true, collapsed: false })
+  await h.settle()
+  assert.equal(h.tree.type, 'div')
+  assert.equal(h.tree.props.className, 'bt-moss-live-side')
+  assert.equal(all(h.tree, n => n.type === 'dialog')[0].props.variant, 'inline')
+  h.render({ embedded: true, collapsed: true })
+  const stage = all(h.tree, n => n.type === 'dialog')[0]
+  assert.equal(stage.props.dataAttrs['aria-label'], 'Reopen MOSS-Live sidebar')
+  stage.props.dataAttrs.onClick()
+  assert.deepEqual(h.calls.filter(call => call[0] === 'close'), [])
   h.fake.unmount()
 })
 

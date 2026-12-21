@@ -127,7 +127,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
     && settledClaimVersion !== rnCurrent
     && typeof actions.claimReleaseNotes === 'function'
   const showNotice = roster.ready === true && roster.telemetryPrompt === true && !noticeDismissed
-    && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.palette && !ui.inbox && !ui.voice && !ui.exchange && !ui.groupSearch && !ui.shortcuts && !opening
+    && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.palette && !ui.inbox && !ui.voice && !ui.mossLivePanel && !ui.exchange && !ui.groupSearch && !ui.shortcuts && !opening
     && !ui.releaseNotes && !releaseNotesOpen && !releaseNotesTarget && !releaseNotesPendingHere
   const [noticeOpen, noticeLeaving] = useLinger(showNotice ? 'notice' : null, DIALOG_EXIT_MS)
 
@@ -146,6 +146,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
     && !ui.groupSearch
     && !ui.exchange
     && !ui.voice
+    && !ui.mossLivePanel
     && !ui.shortcuts
     && !opening
     && !noticeOpen
@@ -228,7 +229,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
       name: 'panel', active: shown !== null, notify: shown !== null,
       reset: `${roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id}:${pane.view}:${pane.tab ?? ''}:${pane.side ?? ''}:${pane.task?.botId ?? ''}:${pane.task?.taskId ?? ''}:${pane.fileTab ?? ''}:${workspace?.active ?? ''}`,
       onDismiss: () => actions.closePanel?.(), actions,
-    }, createPortal(h(BotPanel, { pane, leaving: shown === null, covered: coversConversation(ui), room: layout.room, overlay: layout.panel === 'overlay', roster, actions, useSessions, useSessionStatus, useActivity, useWork, useComputer, useBrowserTabs, useBrowserPages, useBrowserHolds, workspace, fileTabs: ui.fileTabs?.[roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id] ?? NO_TABS }), document.body)) : null,
+    }, createPortal(h(BotPanel, { pane, leaving: shown === null, covered: coversConversation(ui), room: layout.room, overlay: layout.panel === 'overlay', roster, actions, mossLivePanel: ui.mossLivePanel, useSessions, useSessionStatus, useActivity, useWork, useComputer, useBrowserTabs, useBrowserPages, useBrowserHolds, workspace, fileTabs: ui.fileTabs?.[roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id] ?? NO_TABS }), document.body)) : null,
     ui.newChat ? h(OverlayBoundary, {
       name: 'new-chat', reset: `${ui.newChat}:${ui.newChatSection ?? ''}`,
       onDismiss: () => (actions.closeNewChat ?? actions.closeOverlay)?.(), actions,
@@ -254,7 +255,7 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
     activityBot && activityRoom?.members.includes(activityBot.id) ? h(OverlayBoundary, {
       name: 'group-activity', reset: groupActivity, onDismiss: actions.closeGroupActivity, actions,
     }, createPortal(h(GroupActivityDialog, { selection: groupActivity, room: activityRoom, bot: activityBot, actions, useWork, useComputer, readOnly: Boolean(roster.readOnly) }), document.body)) : null,
-    ui.voice ? h(OverlayBoundary, {
+    ui.voice && !ui.mossLivePanel ? h(OverlayBoundary, {
       name: 'voice', reset: ui.voice,
       onDismiss: () => actions.closeVoice?.(), actions,
     }, createPortal(h(ui.voiceMode?.startsWith('moss-live') ? MossLiveMode : VoiceMode, { key: `${ui.voice}:${ui.voiceMode ?? 'classic'}`, mode: ui.voiceMode, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body)) : null,

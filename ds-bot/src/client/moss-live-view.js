@@ -11,7 +11,7 @@ const empty = sessionId => ({ sessionId, status: null, snapshot: { state: 'disco
 const safely = operation => { try { Promise.resolve(operation()).catch(() => {}) } catch { /* teardown must not block closing */ } }
 const STATES = { disconnected: 'Disconnected', ready: 'Connected', closing: 'Ending call…', closed: 'Call ended', failed: 'Realtime voice is unavailable' }
 
-export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'moss-live' }) {
+export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'moss-live', embedded = false, collapsed = false }) {
   const bot = roster.byId[sessionId]
   const name = bot?.name ?? t('Bot')
   const [model, setModel] = useState(() => empty(sessionId))
@@ -50,7 +50,10 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'mos
     return () => dispose(lease)
   }, [sessionId, actions])
 
+  const collapse = () => actions.collapseMossLive?.(sessionId)
+  const expand = () => actions.expandMossLive?.(sessionId)
   const close = () => {
+    if (embedded) { collapse(); return }
     if (selected.current.sessionId !== sessionId || selected.current.actions !== actions) return
     const lease = selectedLease()
     dispose(lease)
@@ -215,6 +218,7 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'mos
       void Promise.resolve(lease.controller.end()).then(() => {
         if (!live(lease)) return
         update(lease, { snapshot: { ...lease.controller.snapshot(), state: 'closed', microphoneEnabled: false } })
+        if (embedded) actions.closeVoice?.()
       }, () => failure(lease))
     } catch { failure(lease) }
   }
@@ -232,8 +236,8 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'mos
   const status = view.busy ? t('Connecting…') : !view.status ? t('Loading…') : !view.status.available ? t('Realtime voice is unavailable') : view.status.readOnly ? t('This session is read-only') : !view.status.configured ? t('Set up MOSS-Live credentials to connect') : t(STATES[snapshot.state] ?? 'Connecting…')
   const displayMode = ['moss-live', 'moss-live-floating', 'moss-live-immersive'].includes(mode) ? mode : 'moss-live'
   const setMode = next => actions.setMossLiveMode?.(next)
-  return h('div', { className: `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice('moss-live'.length).replace('-', '') || 'inline'}`, 'data-moss-live': true, 'data-moss-live-mode': displayMode, style: { left: paneLeft, ...(view.status?.theme ? { '--bt-moss-color': inkFill(view.status.theme) } : {}) } },
-    h(Dialog, { variant: 'stage', label: t('Realtime voice with {name}', { name }), onClose: close, registerEscape: false, dismiss: 'none', className: 'bt-voice-stage', dataAttrs: { 'data-phase': enabled ? 'listening' : 'paused', 'data-mode': displayMode } },
+  return h('div', { className: embedded ? 'bt-moss-live-side' : `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice('moss-live'.length).replace('-', '') || 'inline'}`, 'data-moss-live': true, 'data-moss-live-mode': displayMode, style: { ...(embedded ? {} : { left: paneLeft }), ...(view.status?.theme ? { '--bt-moss-color': inkFill(view.status.theme) } : {}) } },
+    h(Dialog, { variant: embedded ? 'inline' : 'stage', label: t('Realtime voice with {name}', { name }), onClose: close, registerEscape: false, dismiss: 'none', className: embedded ? 'bt-moss-live-side-stage' : 'bt-voice-stage', dataAttrs: { 'data-phase': enabled ? 'listening' : 'paused', 'data-mode': displayMode, ...(collapsed ? { role: 'button', tabIndex: 0, 'aria-label': t('Reopen MOSS-Live sidebar'), onClick: expand, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); expand() } } } : {}) } },
       h('div', { className: 'bt-voice-orb' },
         h('span', { className: 'bt-voice-ring', 'aria-hidden': true }),
         h('span', { className: 'bt-voice-ring bt-voice-ring-2', 'aria-hidden': true }),
@@ -284,4 +288,8 @@ export function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = 'mos
       h('button', { type: 'button', className: 'bt-soft', disabled: !ready, onClick: stopAnswer }, t('Stop answer')),
       h('button', { type: 'button', className: 'bt-soft', disabled: !ready, onClick: hangup }, t('Hang up')),
       h('button', { type: 'button', className: 'bt-soft', 'aria-label': t('Close realtime voice'), onClick: close }, t('Close'))))
+}
+
+export function MossLiveSideApp({ sessionId, roster, actions, collapsed = false }) {
+  return h(MossLiveMode, { sessionId, roster, actions, embedded: true, collapsed, mode: 'moss-live' })
 }

@@ -23,6 +23,7 @@ import { attachSideAppView, defaultWidthOf, getSideApp, isFileApp, isSideAppAvai
 import { focusTargetOnClose, openerBeforeOpen } from './panel-focus.js'
 import { CanvasView } from './canvas-app.js'
 import { ReaderView } from './reader-app.js'
+import { MossLiveSideApp } from './moss-live-view.js'
 import { t } from './i18n.js'
 import { rectsOverlap } from './browser-overlap.js'
 import { browserPaneMode } from './browser-plugin-mode.js'
@@ -53,6 +54,10 @@ attachSideAppView('reader', {
   icon: ReaderIcon,
   label: ({ tab }) => t('Reader: {path}', { path: tab.displayPath }),
   render: ({ tab, mode, onMode, visible, actions, openFile }) => h(ReaderView, { key: `reader:${tab.key}`, tab, mode, onMode, visible, actions, openFile }),
+})
+attachSideAppView('moss-live', {
+  label: () => t('MOSS-Live'),
+  render: ({ subject, roster, actions, mossLivePanel }) => h(MossLiveSideApp, { sessionId: subject, roster, actions, collapsed: mossLivePanel?.collapsed === true }),
 })
 
 export { ImportCard, ImportMenu, PreviewCard, RemoteDebugCard, SafariPermissionCard, orderImportSources, siteMatchesHost }
@@ -1105,7 +1110,7 @@ export function BrowserView({ bot, ownerId, sessionId, tabId, leaving, landed, a
  * `id` is the Session id the panel follows and `side` the open chat's id. Without the
  * Desktop bridge the browser view never shows; side chats need no bridge.
  */
-export function BotPanel({ pane, leaving, covered, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, workspace, fileTabs = [] }) {
+export function BotPanel({ pane, leaving, covered, room, overlay, roster, actions, mossLivePanel = null, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, workspace, fileTabs = [] }) {
   useSyncExternalStore(subscribeSideApps, sideAppsVersion, sideAppsVersion)
   const bot = roster.byId[pane.id]
   const roomSubject = roster.roomsById?.[pane.id]
@@ -1120,9 +1125,11 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
   const sideChat = sideChats.find(chat => chat?.id === pane.side)
   const fileTab = isFileApp(pane.view) ? fileTabs.find(tab => tab.key === pane.fileTab && tab.app === pane.view) : undefined
   const registeredView = getSideApp(pane.view)
-  const customSideApp = registeredView && (registeredView.source === 'plugin' || registeredView.menu === true) && !registeredView.files && typeof registeredView.render === 'function' && isSideAppAvailable(registeredView, { hasSubjectDetails })
+  const customSideApp = registeredView && (registeredView.source === 'plugin' || registeredView.menu === true || pane.view === 'moss-live') && !registeredView.files && typeof registeredView.render === 'function' && isSideAppAvailable(registeredView, { hasSubjectDetails })
     ? registeredView
     : undefined
+  const mossLive = pane.view === 'moss-live' && mossLivePanel?.sessionId === pane.id
+  const mossLiveCollapsed = mossLive && mossLivePanel?.collapsed === true
   const [openAppIds, setOpenAppIds] = useState(() => (customSideApp ? [customSideApp.id] : []))
   useEffect(() => {
     if (!customSideApp) return
@@ -1134,12 +1141,14 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
   const closeSideApp = (appId) => {
     setOpenAppIds(prev => prev.filter(id => id !== appId))
     if (view === appId) {
+      if (appId === 'moss-live') { actions.collapseMossLive?.(pane.id); return }
       if (hasSubjectDetails) switchView('details')
       else if (hasWs) switchView('workspace')
       else actions.closePanel?.()
     }
   }
-  const view = pane.view === 'browser' && canBrowse ? 'browser'
+  const view = mossLive ? 'moss-live'
+    : pane.view === 'browser' && canBrowse ? 'browser'
     : pane.view === 'side' && sideChat !== undefined ? 'side'
       : fileTab !== undefined ? fileTab.app
         : customSideApp !== undefined ? customSideApp.id
@@ -1396,10 +1405,10 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
     for (const name of ends) grip.addEventListener(name, onEnd)
   }
 
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length, false, fileTabs.length, wsTabs.length)
+  const hasStrip = !mossLiveCollapsed && (panelHasStrip(canBrowse, tabState.ids.length, sideChats.length, false, fileTabs.length, wsTabs.length)
     || customSideApp !== undefined
     || pinnedApps.length > 0
-    || (workspace !== undefined && (!hasSubjectDetails || (leaving && (pane.view === 'workspace' || pane.view === 'browser'))))
+    || (workspace !== undefined && (!hasSubjectDetails || (leaving && (pane.view === 'workspace' || pane.view === 'browser')))))
   const activeFileApp = fileTab ? getSideApp(fileTab.app) : undefined
   const activeFileLabel = activeFileApp && typeof activeFileApp.label === 'function'
     ? activeFileApp.label({ tab: fileTab })
@@ -1407,7 +1416,8 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
   const customAppLabel = customSideApp
     ? (typeof customSideApp.label === 'function' ? customSideApp.label({ subject: pane.id, roster }) : (customSideApp.label ?? customSideApp.id))
     : null
-  const viewLabel = view === 'browser' ? (bot ? t("{name}'s browser", { name: bot.name }) : t('Browser'))
+  const viewLabel = view === 'moss-live' ? t('MOSS-Live voice chat')
+    : view === 'browser' ? (bot ? t("{name}'s browser", { name: bot.name }) : t('Browser'))
     : view === 'side' ? t('Side chat')
       : fileTab ? activeFileLabel
         : customSideApp ? customAppLabel
@@ -1416,13 +1426,13 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
   const setMode = (mode) => actions.setSideAppMode(pane.id, fileTab.key, mode)
   const openFile = (path) => actions.openSideApp(pane.id, { v: 1, app: 'reader', workspaceTag: fileTab.workspaceTag, displayPath: path, sessionId: fileTab.sessionId })
   return h('aside', {
-    ref: root, className: 'bt-panel', 'data-view': view,
+    ref: root, className: 'bt-panel', 'data-view': view, 'data-moss-collapsed': mossLiveCollapsed || undefined,
     'aria-label': viewLabel,
     'data-leaving': leaving || undefined, 'aria-hidden': leaving || covered || undefined, 'data-settling': settling || undefined,
-    'data-instant': instant || undefined, 'data-dragging': dragging || undefined, 'data-overlay': overlay || undefined, style: { '--bt-panel-w': `${panelWidth}px` },
+    'data-instant': instant || undefined, 'data-dragging': dragging || undefined, 'data-overlay': overlay || undefined, style: { '--bt-panel-w': `${mossLiveCollapsed ? 0 : panelWidth}px` },
     onAnimationEnd: (event) => { if (event.target === event.currentTarget) setLanded(true) },
   },
-    leaving || overlay ? null : h('div', { className: 'bt-panel-grip', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('Resize panel'), onPointerDown: startResize }),
+    leaving || overlay || mossLiveCollapsed ? null : h('div', { className: 'bt-panel-grip', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('Resize panel'), onPointerDown: startResize }),
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? createPortal(h('div', { className: 'bt-drag-shield', 'aria-hidden': true }), document.body) : null,
@@ -1437,12 +1447,12 @@ export function BotPanel({ pane, leaving, covered, room, overlay, roster, action
       : null,
     view === 'workspace'
       ? (!hasWs ? h('div', { key: 'workspace-empty', className: 'bt-panel-view bt-panel-workspace' }) : null)
-      : view === 'browser' && browserOwner
+       : view === 'browser' && browserOwner
         ? h(BrowserView, { key: `browser:${active}`, bot, ownerId: browserOwner, sessionId: pane.id, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold, browserSlot: roster.plugins?.slots?.browser })
         : fileTab && typeof activeFileApp?.render === 'function'
           ? activeFileApp.render({ tab: fileTab, mode: fileTab.mode, onMode: setMode, visible: !leaving, actions: panelActions, openFile, roster, subject: pane.id })
           : customSideApp
-            ? h('div', { key: `side-app:${customSideApp.id}`, className: 'bt-panel-view' }, customSideApp.render({ subject: pane.id, roster, actions: panelActions, visible: !leaving, useSessions, useSessionStatus }))
+            ? h('div', { key: `side-app:${customSideApp.id}`, className: 'bt-panel-view' }, customSideApp.render({ subject: pane.id, roster, actions: panelActions, visible: !leaving, useSessions, useSessionStatus, mossLivePanel }))
             : view === 'side' && sideChat
               ? h('div', { key: `side:${sideChat.id}`, className: 'bt-panel-view' }, h(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions }))
               : (hasSubjectDetails || workspace === undefined)

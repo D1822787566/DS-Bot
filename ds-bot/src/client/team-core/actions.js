@@ -153,13 +153,27 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     },
     closeGroupActivity: () => ui.set(state => (state.groupActivity ? { ...state, groupActivity: null } : state)),
     openExchange: (a, b) => { if (a && b) ui.set(state => ({ ...state, exchange: [a, b] })) },
-    openVoice: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: null, menu: null })) },
-    openMossLive: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: 'moss-live', menu: null })) },
+    openVoice: (id) => { if (id) ui.set(state => ({ ...state, voice: id, voiceMode: null, mossLivePanel: null, details: state.mossLivePanel ? null : state.details, view: state.mossLivePanel ? 'details' : state.view, panelYield: state.mossLivePanel ? false : state.panelYield, menu: null })) },
+    openMossLive: (id) => {
+      if (!id) return
+      ui.set(state => ({ ...state, voice: null, voiceMode: null, details: id, view: 'moss-live', renaming: false, tab: null, side: null, task: null, fileTab: null, panelYield: yieldTo(state, 'moss-live'), mossLivePanel: { sessionId: id, collapsed: false }, menu: null }))
+    },
     setMossLiveMode: mode => ui.set(state => (state.voice && state.voiceMode?.startsWith('moss-live') && ['moss-live', 'moss-live-floating', 'moss-live-immersive'].includes(mode)
       ? { ...state, voiceMode: mode } : state)),
     mossLiveStatus: id => call('speech-live-status', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     prepareMossLive: id => call('speech-live-prepare', { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
-    closeVoice: () => { ui.set(state => (state.voice ? { ...state, voice: null, voiceMode: null } : state)) },
+    collapseMossLive: id => ui.set(state => (state.mossLivePanel && (!id || state.mossLivePanel.sessionId === id)
+      ? { ...state, mossLivePanel: { ...state.mossLivePanel, collapsed: true } } : state)),
+    expandMossLive: id => ui.set(state => (state.mossLivePanel && (!id || state.mossLivePanel.sessionId === id)
+      ? { ...state, details: state.mossLivePanel.sessionId, view: 'moss-live', panelYield: true, mossLivePanel: { ...state.mossLivePanel, collapsed: false } } : state)),
+    closeVoice: () => {
+      ui.set(state => {
+        if (!state.voice && !state.mossLivePanel) return state
+        const livePanel = Boolean(state.mossLivePanel)
+        return { ...state, voice: null, voiceMode: null, mossLivePanel: null,
+          ...(livePanel ? { details: null, view: 'details', panelYield: false, fileTab: null, side: null, task: null } : {}) }
+      })
+    },
     toggleDetails: (id, force) => {
       ui.set((state) => {
         const snap = roster.getSnapshot()
@@ -179,6 +193,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     // keeps workspace when tabs exist and closes the panel otherwise.
     followPanel: (id) => {
       ui.set((state) => {
+        if (state.mossLivePanel) return state
         if (!state.details || state.details === id) return state
         const snap = roster.getSnapshot()
         const hasSubject = snap.byId[id] !== undefined || snap.roomsById?.[id] !== undefined
@@ -307,9 +322,12 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
       return after(call('side-close', { chatId }))
     },
     closePanel: () => {
-      ui.set(state => (state.details || state.rightPanel
+      ui.set(state => {
+        if (state.mossLivePanel) return { ...state, view: 'moss-live', mossLivePanel: { ...state.mossLivePanel, collapsed: true } }
+        return state.details || state.rightPanel
         ? { ...state, details: null, ...(state.rightPanel !== undefined ? { rightPanel: null } : {}), view: 'details', renaming: false, tab: null, side: null, task: null, fileTab: null }
-        : state))
+        : state
+      })
     },
     quote: (sessionId, text) => ui.set(state => ({ ...state, quote: { sessionId, text, token: Date.now() } })),
     // A long paste becomes a card; its text stays here until it goes back into the box.

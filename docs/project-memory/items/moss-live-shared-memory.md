@@ -9,9 +9,9 @@
 
 ## 当前摘要
 
-- 当前进展：MLM-D44：阶段四内部 Run/审批等待/取消/重连任务桥已收口；屏幕协议、Windows 受信 picker、视觉提醒策略和 Desktop 语音历史已接入隔离验证；阶段三有效语音证据过滤及动态 Desktop lazy 边界已修正。
-- 停止点：最新定向门禁与 app 相关 MLM/UI 检查通过；仓库 app 全量仍有 12 项失败（含新增跨包/预算/本轮屏幕历史翻译与既有 Host/代理/更新器问题），ds-bot 全量尚未在最终输入上完成；阶段四 host task smoke 需在最新接线后重跑。未做真实 MOSS/设备验收，未提交推送。
-- 下一步：修复/分层 app 全量门禁，完成事件记忆实现（用户已确认保护事件保留规则），重跑最终 smoke 与完整门禁；随后检查差异、正常合并远程 main、提交并推送，不force-push或发布。
+- 当前进展：MLM-D42—D49 的远程实时核心已保留；MLM-D51 已把真实 `MossLiveMode` 接入统一 `BotPanel` / Side App，支持右侧让位、收起 orb、同一会话恢复和默认转写。
+- 停止点：本轮已完成代码级 Side App 接线和定向测试，尚未进行正式 Desktop 手工验收；真实麦克风、打断、屏幕、任务审批/取消和完整门禁仍有未完成项。
+- 下一步：在隔离 Desktop 中验收打开/收起/恢复/结束流程，修正交互细节后再运行完整门禁并在 `main` 提交推送。
 
 ## 事项目标
 
@@ -341,3 +341,17 @@ D35 最终输入已运行 `node --import ./test/harness-resolve.mjs --test test/
 - [代码证据] 修正宿主凭据解析：MOSS-Live 先尝试 DSH credentials，若该服务未配置则回退到 DS Bot 受保护 Secrets vault 的 `MOSS_API_KEY`；Key 仍只在宿主解析，不进入页面或模型。新增隔离 host 回归覆盖该回退路径，MOSS host/settings/view 定向 49 项全通过；构建、client 生成物检查、lint 退出 0（lint 保留既有 warning）。
 - [代码证据] app 串行全量最新结果为 1771 项、1747 通过、20 跳过、4 失败；4 项为既有/环境门禁（eager budget 临界超限、Host 测试进程/临时目录清理问题），与本次凭据兼容修复无关；不能写成全量门禁通过。定向 Desktop MOSS 集成与 session-chat 47/47 通过。
 - [未完成] 真实麦克风语音、打断、屏幕共享、视觉提醒、Bot 切换、任务审批/取消及账单尚未验收；当前真实连接只验证文本输入→MOSS 回复→统一历史投影。真实连接产生服务用量。
+
+### MLM-D50 — 2026-12-21 远程核心与 UI 表达层合并基线
+
+- [用户确认] 用户要求先把两条实现线合并到当前代码，核心保留已开发内容，重点处理 UI 设计；提交和推送只在 `main` 上进行，非必要不启动 worktree。
+- [代码证据] 已将本地 `main` 从祖先 `dc6fa94a0` 快进到 `origin/main@4796798d1`；旧工作树的 25 个 tracked 修改和未跟踪 UI 原型/ mock 已保存到 `C:\Users\DFL\.codex\mlm-ui-snapshot-20261220-230202`，未包含 `.ds-bot-moss-live-preview/`。
+- [决策] 远程 host/runtime/controller/权限/历史/学习事件/任务/屏幕实现作为唯一核心；旧 mock 只作为交互参考，先分离真实会话控制与展示载体，再接入右侧 Side App、收起 orb、默认转写和 DS Bot 视觉 token。
+- [下一步] 先完成 UI 状态、snapshot、action 和文件映射，再在 `main` 上实施小步变更；未完成 UI 定向验收前不提交或推送。
+
+### MLM-D51 — 2026-12-21 第一阶段真实 Side App UI 接线
+
+- [代码证据] `team-core` 新增 `mossLivePanel` 展示状态；`openMossLive` 现在打开统一右侧 `BotPanel`，关闭面板只收起，结束通话才清理会话。
+- [代码证据] `MossLiveMode` 增加 inline/Side App 载体，继续复用远程 controller/owner/runtime；`side-apps.js` 注册 `moss-live` 宽度 360—520px，BotPanel 支持右下角 orb 恢复。
+- [验证证据] `ds-bot/test/moss-live-view.test.js`、`side-apps.test.js`、`frontend-audit-regressions.test.js` 定向 77 项通过；app MOSS integration/right-panel 定向 50 项通过；`npm run build`、client 生成物检查、lint、app Vite build 通过（保留既有 lint/build warnings）。
+- [范围边界] 尚未在正式 Desktop 手工验收窄窗、收起/恢复动画、真实麦克风/屏幕权限和完整任务链路；本轮没有提交或推送。

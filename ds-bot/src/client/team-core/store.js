@@ -78,6 +78,8 @@ export function createTeamStore({
     exchange: null,
     menu: null,
     voice: null,
+    // Presentation state only; the live call remains owned by the MOSS controller.
+    mossLivePanel: null,
     palette: null,
     quote: null,
     paste: {},

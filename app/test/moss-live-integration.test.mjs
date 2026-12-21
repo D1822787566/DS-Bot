@@ -90,14 +90,19 @@ test('Desktop shared actions lazily construct an inert MOSS-Live controller inst
 test('Desktop realtime menu action selects the MOSS view inside the existing lazy boundary', () => {
   const h = createHarness()
   h.team.actions.openMossLive('chat')
-  assert.equal(h.team.snapshots.ui().voiceMode, 'moss-live')
+  assert.equal(h.team.snapshots.ui().view, 'moss-live')
+  assert.deepEqual(plain(h.team.snapshots.ui().mossLivePanel), { sessionId: 'chat', collapsed: false })
   const tree = h.render()
-  const voice = all(tree, node => node.type === 'mock-overlay' && node.props.exportName === 'MossLiveMode')[0]
-  assert.ok(voice, 'Desktop MOSS action must not mount classic VoiceMode')
-  assert.equal(voice.props.sessionId, 'chat')
-  assert.match(voice.props.key, /moss-live/)
-  assert.ok(all(tree, node => node.type === 'mock-boundary' && node.props.name === 'voice' && String(node.props.reset).includes('moss-live')).length)
+  const panel = all(tree, node => node.type === 'mock-overlay' && node.props.exportName === 'BotPanel')[0]
+  assert.ok(panel, 'Desktop MOSS action must mount the existing BotPanel host')
+  assert.equal(panel.props.pane.view, 'moss-live')
+  assert.deepEqual(plain(panel.props.mossLivePanel), { sessionId: 'chat', collapsed: false })
+  h.team.actions.closePanel()
+  assert.equal(h.team.snapshots.ui().mossLivePanel.collapsed, true)
+  h.team.actions.expandMossLive('chat')
+  assert.equal(h.team.snapshots.ui().mossLivePanel.collapsed, false)
   assert.equal(all(tree, node => node.props?.exportName === 'VoiceMode').length, 0)
+  assert.equal(all(tree, node => node.props?.exportName === 'MossLiveMode').length, 0)
   h.fake.unmount()
 })
 
@@ -105,12 +110,12 @@ test('Desktop mode changes reset the voice identity and preserve the classic pat
   const h = createHarness()
   h.team.actions.openMossLive('chat')
   const liveTree = h.render()
-  const liveKey = all(liveTree, node => node.props?.exportName === 'MossLiveMode')[0]?.props.key
+  assert.equal(h.team.snapshots.ui().mossLivePanel.collapsed, false)
   h.team.actions.openVoice('chat')
   const classicTree = h.render()
   const classic = all(classicTree, node => node.props?.exportName === 'VoiceMode')[0]
   assert.ok(classic)
-  assert.notEqual(classic.props.key, liveKey)
+  assert.equal(h.team.snapshots.ui().mossLivePanel, null)
   assert.equal(all(classicTree, node => node.props?.exportName === 'MossLiveMode').length, 0)
   all(classicTree, node => node.type === 'mock-boundary' && node.props.name === 'voice')[0].props.onDismiss()
   assert.equal(h.team.snapshots.ui().voice, null)

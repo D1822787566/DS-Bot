@@ -37388,9 +37388,10 @@ var init_controls = __esm({
 // src/client/moss-live-view.js
 var moss_live_view_exports = {};
 __export(moss_live_view_exports, {
-  MossLiveMode: () => MossLiveMode
+  MossLiveMode: () => MossLiveMode,
+  MossLiveSideApp: () => MossLiveSideApp
 });
-function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live" }) {
+function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live", embedded = false, collapsed = false }) {
   const bot = roster.byId[sessionId];
   const name = bot?.name ?? t("Bot");
   const [model, setModel] = (0, import_react10.useState)(() => empty(sessionId));
@@ -37430,7 +37431,13 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live"
     }, () => update(lease, { status: { available: false, configured: false }, error: true }));
     return () => dispose(lease);
   }, [sessionId, actions]);
+  const collapse = () => actions.collapseMossLive?.(sessionId);
+  const expand = () => actions.expandMossLive?.(sessionId);
   const close = () => {
+    if (embedded) {
+      collapse();
+      return;
+    }
     if (selected.current.sessionId !== sessionId || selected.current.actions !== actions) return;
     const lease = selectedLease();
     dispose(lease);
@@ -37622,6 +37629,7 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live"
       void Promise.resolve(lease.controller.end()).then(() => {
         if (!live2(lease)) return;
         update(lease, { snapshot: { ...lease.controller.snapshot(), state: "closed", microphoneEnabled: false } });
+        if (embedded) actions.closeVoice?.();
       }, () => failure(lease));
     } catch {
       failure(lease);
@@ -37641,10 +37649,15 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live"
   const setMode = (next) => actions.setMossLiveMode?.(next);
   return (0, import_react10.createElement)(
     "div",
-    { className: `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice("moss-live".length).replace("-", "") || "inline"}`, "data-moss-live": true, "data-moss-live-mode": displayMode, style: { left: paneLeft, ...view.status?.theme ? { "--bt-moss-color": inkFill(view.status.theme) } : {} } },
+    { className: embedded ? "bt-moss-live-side" : `bt-pane bt-voice-pane bt-moss-live-${displayMode.slice("moss-live".length).replace("-", "") || "inline"}`, "data-moss-live": true, "data-moss-live-mode": displayMode, style: { ...embedded ? {} : { left: paneLeft }, ...view.status?.theme ? { "--bt-moss-color": inkFill(view.status.theme) } : {} } },
     (0, import_react10.createElement)(
       Dialog,
-      { variant: "stage", label: t("Realtime voice with {name}", { name }), onClose: close, registerEscape: false, dismiss: "none", className: "bt-voice-stage", dataAttrs: { "data-phase": enabled ? "listening" : "paused", "data-mode": displayMode } },
+      { variant: embedded ? "inline" : "stage", label: t("Realtime voice with {name}", { name }), onClose: close, registerEscape: false, dismiss: "none", className: embedded ? "bt-moss-live-side-stage" : "bt-voice-stage", dataAttrs: { "data-phase": enabled ? "listening" : "paused", "data-mode": displayMode, ...collapsed ? { role: "button", tabIndex: 0, "aria-label": t("Reopen MOSS-Live sidebar"), onClick: expand, onKeyDown: (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          expand();
+        }
+      } } : {} } },
       (0, import_react10.createElement)(
         "div",
         { className: "bt-voice-orb" },
@@ -37747,6 +37760,9 @@ function MossLiveMode({ sessionId, paneLeft, roster, actions, mode = "moss-live"
       (0, import_react10.createElement)("button", { type: "button", className: "bt-soft", "aria-label": t("Close realtime voice"), onClick: close }, t("Close"))
     )
   );
+}
+function MossLiveSideApp({ sessionId, roster, actions, collapsed = false }) {
+  return (0, import_react10.createElement)(MossLiveMode, { sessionId, roster, actions, embedded: true, collapsed, mode: "moss-live" });
 }
 var import_react10, empty, safely, STATES2;
 var init_moss_live_view = __esm({
@@ -38802,7 +38818,8 @@ var registry = new Map([
   builtin("side", 2, 320, 320, 520),
   builtin("workspace", 3, 360, 440, null),
   builtin("canvas", 4, 400, 520, null, { title: "Canvas", files: true, extensions: [".html", ".htm"] }),
-  builtin("reader", 5, 360, 520, 720, { title: "Reader", files: true, extensions: [".md", ".markdown", ".mdx"] })
+  builtin("reader", 5, 360, 520, 720, { title: "Reader", files: true, extensions: [".md", ".markdown", ".mdx"] }),
+  builtin("moss-live", 6, 360, 400, 520, { title: "MOSS-Live", label: "MOSS-Live" })
 ]);
 var normWidth = (w) => {
   const min = Number.isFinite(w?.min) && w.min >= 240 ? Math.round(w.min) : 360;
@@ -41491,6 +41508,8 @@ function createTeamStore({
     exchange: null,
     menu: null,
     voice: null,
+    // Presentation state only; the live call remains owned by the MOSS controller.
+    mossLivePanel: null,
     palette: null,
     quote: null,
     paste: {},
@@ -44909,16 +44928,29 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
       if (a && b2) ui.set((state) => ({ ...state, exchange: [a, b2] }));
     },
     openVoice: (id) => {
-      if (id) ui.set((state) => ({ ...state, voice: id, voiceMode: null, menu: null }));
+      if (id) ui.set((state) => ({ ...state, voice: id, voiceMode: null, mossLivePanel: null, details: state.mossLivePanel ? null : state.details, view: state.mossLivePanel ? "details" : state.view, panelYield: state.mossLivePanel ? false : state.panelYield, menu: null }));
     },
     openMossLive: (id) => {
-      if (id) ui.set((state) => ({ ...state, voice: id, voiceMode: "moss-live", menu: null }));
+      if (!id) return;
+      ui.set((state) => ({ ...state, voice: null, voiceMode: null, details: id, view: "moss-live", renaming: false, tab: null, side: null, task: null, fileTab: null, panelYield: yieldTo(state, "moss-live"), mossLivePanel: { sessionId: id, collapsed: false }, menu: null }));
     },
     setMossLiveMode: (mode) => ui.set((state) => state.voice && state.voiceMode?.startsWith("moss-live") && ["moss-live", "moss-live-floating", "moss-live-immersive"].includes(mode) ? { ...state, voiceMode: mode } : state),
     mossLiveStatus: (id) => call2("speech-live-status", { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
     prepareMossLive: (id) => call2("speech-live-prepare", { botId: roster.getSnapshot().byId?.[id]?.id ?? id }),
+    collapseMossLive: (id) => ui.set((state) => state.mossLivePanel && (!id || state.mossLivePanel.sessionId === id) ? { ...state, mossLivePanel: { ...state.mossLivePanel, collapsed: true } } : state),
+    expandMossLive: (id) => ui.set((state) => state.mossLivePanel && (!id || state.mossLivePanel.sessionId === id) ? { ...state, details: state.mossLivePanel.sessionId, view: "moss-live", panelYield: true, mossLivePanel: { ...state.mossLivePanel, collapsed: false } } : state),
     closeVoice: () => {
-      ui.set((state) => state.voice ? { ...state, voice: null, voiceMode: null } : state);
+      ui.set((state) => {
+        if (!state.voice && !state.mossLivePanel) return state;
+        const livePanel = Boolean(state.mossLivePanel);
+        return {
+          ...state,
+          voice: null,
+          voiceMode: null,
+          mossLivePanel: null,
+          ...livePanel ? { details: null, view: "details", panelYield: false, fileTab: null, side: null, task: null } : {}
+        };
+      });
     },
     toggleDetails: (id, force) => {
       ui.set((state) => {
@@ -44937,6 +44969,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
     // keeps workspace when tabs exist and closes the panel otherwise.
     followPanel: (id) => {
       ui.set((state) => {
+        if (state.mossLivePanel) return state;
         if (!state.details || state.details === id) return state;
         const snap = roster.getSnapshot();
         const hasSubject = snap.byId[id] !== void 0 || snap.roomsById?.[id] !== void 0;
@@ -45071,7 +45104,10 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
       return after(call2("side-close", { chatId }));
     },
     closePanel: () => {
-      ui.set((state) => state.details || state.rightPanel ? { ...state, details: null, ...state.rightPanel !== void 0 ? { rightPanel: null } : {}, view: "details", renaming: false, tab: null, side: null, task: null, fileTab: null } : state);
+      ui.set((state) => {
+        if (state.mossLivePanel) return { ...state, view: "moss-live", mossLivePanel: { ...state.mossLivePanel, collapsed: true } };
+        return state.details || state.rightPanel ? { ...state, details: null, ...state.rightPanel !== void 0 ? { rightPanel: null } : {}, view: "details", renaming: false, tab: null, side: null, task: null, fileTab: null } : state;
+      });
     },
     quote: (sessionId, text) => ui.set((state) => ({ ...state, quote: { sessionId, text, token: Date.now() } })),
     // A long paste becomes a card; its text stays here until it goes back into the box.
@@ -49341,7 +49377,7 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-setup{height:32px;padding:0 14px;border-radius:16px;border:0;background:var(--bt-hover);color:var(--bt-ink);font:inherit;font-size:13px;cursor:pointer;transition:background-color .15s ease}
 .bt-voice-setup:hover{background:var(--bt-active)}
 .bt-voice-bar{display:flex;gap:16px;padding:0 0 32px}
-.bt-voice-pane[data-moss-live]{min-width:0;min-height:0}
+.bt-voice-pane[data-moss-live]{--bt-moss-color:var(--bt-accent);min-width:0;min-height:0}
 .bt-voice-pane[data-moss-live] .bt-voice-stage{box-sizing:border-box;min-width:0;min-height:0;width:100%;padding:12px;gap:6px;overflow:auto}
 .bt-voice-pane[data-moss-live] .bt-voice-orb{display:flex;align-items:center;justify-content:center;flex-shrink:1;min-height:40px;width:clamp(48px,16vh,160px);height:clamp(48px,16vh,160px);margin-bottom:0}
 .bt-voice-pane[data-moss-live] .bt-voice-orb>.bt-mark{max-width:100%;max-height:100%}
@@ -49363,6 +49399,19 @@ html:not([data-windows-titlebar]) .bt-title-toggle{position:fixed;left:12px;top:
 .bt-voice-pane[data-moss-live-mode=moss-live-floating] .bt-voice-stage{max-width:380px;min-width:min(380px,100%);border:1px solid var(--bt-line-2);border-radius:18px;background:var(--bt-card);box-shadow:var(--dsw-elevation-panel,var(--bt-glass-shadow))}
 .bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-stage{max-width:none;width:100%;padding:clamp(20px,5vw,64px)}
 .bt-voice-pane[data-moss-live-mode=moss-live-immersive] .bt-voice-orb{width:clamp(160px,30vh,320px);height:clamp(160px,30vh,320px)}
+.bt-moss-live-side{height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bt-main);color:var(--bt-ink)}
+.bt-moss-live-side-stage{display:flex;flex:1;min-width:0;min-height:0;width:100%;max-width:none;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;padding:12px;overflow:auto;text-align:center;background:var(--bt-main);color:var(--bt-ink)}
+.bt-moss-live-side .bt-voice-orb{width:clamp(72px,16vh,160px);height:clamp(72px,16vh,160px);flex-shrink:0}
+.bt-moss-live-side [role=log]{flex:1;min-height:44px;max-height:none;align-self:stretch;overflow:auto;text-align:start;overflow-wrap:anywhere}
+.bt-moss-live-side form{display:flex;flex-shrink:0;gap:8px;max-width:100%;width:100%}
+.bt-moss-live-side form .bt-input{min-width:0;flex:1}
+.bt-moss-live-side .bt-voice-bar{flex-shrink:0;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;box-sizing:border-box;padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px))}
+.bt-panel[data-view=moss-live][data-moss-collapsed]{width:0;border-left:0;overflow:visible;pointer-events:none}
+.bt-panel[data-view=moss-live][data-moss-collapsed]>.bt-panel-view{overflow:visible;pointer-events:none}
+.bt-panel[data-view=moss-live][data-moss-collapsed] .bt-moss-live-side{overflow:visible;pointer-events:none}
+.bt-panel[data-view=moss-live][data-moss-collapsed] .bt-moss-live-side-stage{position:fixed;right:22px;bottom:22px;width:64px;height:64px;min-width:64px;min-height:64px;padding:0;border:.5px solid var(--bt-line-2);border-radius:50%;background:var(--bt-card);box-shadow:0 6px 20px color-mix(in srgb,var(--bt-accent) 18%,transparent),0 0 0 6px color-mix(in srgb,var(--bt-accent) 8%,transparent);overflow:hidden;pointer-events:auto;z-index:var(--bt-z-popover)}
+.bt-panel[data-view=moss-live][data-moss-collapsed] .bt-moss-live-side-stage>*:not(.bt-voice-orb){display:none}
+.bt-panel[data-view=moss-live][data-moss-collapsed] .bt-moss-live-side-stage .bt-voice-orb{width:52px;height:52px;margin:6px}
 .bt-voice-btn{position:relative;width:52px;height:52px;border-radius:50%;border:0;background:var(--bt-hover);color:var(--bt-ink);display:grid;place-items:center;cursor:pointer;transition:background-color .15s ease,transform .12s ease}
 .bt-voice-btn:hover{background:var(--bt-active)}
 .bt-voice-btn:active{transform:scale(.94)}
@@ -122205,6 +122254,7 @@ var import_react_dom24 = require("react-dom");
 init_mark();
 init_motion();
 init_icons();
+init_moss_live_view();
 init_i18n();
 init_overlay_hooks();
 attachSideAppView("canvas", {
@@ -122216,6 +122266,10 @@ attachSideAppView("reader", {
   icon: ReaderIcon,
   label: ({ tab }) => t("Reader: {path}", { path: tab.displayPath }),
   render: ({ tab, mode, onMode, visible, actions, openFile }) => (0, import_react141.createElement)(ReaderView, { key: `reader:${tab.key}`, tab, mode, onMode, visible, actions, openFile })
+});
+attachSideAppView("moss-live", {
+  label: () => t("MOSS-Live"),
+  render: ({ subject, roster, actions, mossLivePanel }) => (0, import_react141.createElement)(MossLiveSideApp, { sessionId: subject, roster, actions, collapsed: mossLivePanel?.collapsed === true })
 });
 var PANEL_LINGER_MS = 300;
 var WIDTH_KEY = STORAGE.browserWidth;
@@ -123461,7 +123515,7 @@ function BrowserView({ bot, ownerId, sessionId, tabId, leaving, landed, actions,
     )
   );
 }
-function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, workspace, fileTabs = [] }) {
+function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, actions, mossLivePanel = null, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, workspace, fileTabs = [] }) {
   (0, import_react141.useSyncExternalStore)(subscribeSideApps, sideAppsVersion, sideAppsVersion);
   const bot = roster.byId[pane.id];
   const roomSubject = roster.roomsById?.[pane.id];
@@ -123476,7 +123530,9 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
   const sideChat = sideChats.find((chat) => chat?.id === pane.side);
   const fileTab = isFileApp(pane.view) ? fileTabs.find((tab) => tab.key === pane.fileTab && tab.app === pane.view) : void 0;
   const registeredView = getSideApp(pane.view);
-  const customSideApp = registeredView && (registeredView.source === "plugin" || registeredView.menu === true) && !registeredView.files && typeof registeredView.render === "function" && isSideAppAvailable(registeredView, { hasSubjectDetails }) ? registeredView : void 0;
+  const customSideApp = registeredView && (registeredView.source === "plugin" || registeredView.menu === true || pane.view === "moss-live") && !registeredView.files && typeof registeredView.render === "function" && isSideAppAvailable(registeredView, { hasSubjectDetails }) ? registeredView : void 0;
+  const mossLive = pane.view === "moss-live" && mossLivePanel?.sessionId === pane.id;
+  const mossLiveCollapsed = mossLive && mossLivePanel?.collapsed === true;
   const [openAppIds, setOpenAppIds] = (0, import_react141.useState)(() => customSideApp ? [customSideApp.id] : []);
   (0, import_react141.useEffect)(() => {
     if (!customSideApp) return;
@@ -123486,12 +123542,16 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
   const closeSideApp = (appId) => {
     setOpenAppIds((prev) => prev.filter((id) => id !== appId));
     if (view === appId) {
+      if (appId === "moss-live") {
+        actions.collapseMossLive?.(pane.id);
+        return;
+      }
       if (hasSubjectDetails) switchView("details");
       else if (hasWs) switchView("workspace");
       else actions.closePanel?.();
     }
   };
-  const view = pane.view === "browser" && canBrowse ? "browser" : pane.view === "side" && sideChat !== void 0 ? "side" : fileTab !== void 0 ? fileTab.app : customSideApp !== void 0 ? customSideApp.id : pane.view === "workspace" && (hasWs || leaving) ? "workspace" : hasSubjectDetails ? "details" : hasWs ? "workspace" : "details";
+  const view = mossLive ? "moss-live" : pane.view === "browser" && canBrowse ? "browser" : pane.view === "side" && sideChat !== void 0 ? "side" : fileTab !== void 0 ? fileTab.app : customSideApp !== void 0 ? customSideApp.id : pane.view === "workspace" && (hasWs || leaving) ? "workspace" : hasSubjectDetails ? "details" : hasWs ? "workspace" : "details";
   const tabState = useBrowserTabs((map) => browserOwner ? map[browserOwner] ?? EMPTY_TABS2 : EMPTY_TABS2);
   const active = tabState.active;
   const page = useBrowserPages((pages) => (active ? pages[active] : null) ?? EMPTY_PAGE);
@@ -123738,11 +123798,11 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
     grip.addEventListener("pointermove", onMove);
     for (const name of ends) grip.addEventListener(name, onEnd);
   };
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length, false, fileTabs.length, wsTabs.length) || customSideApp !== void 0 || pinnedApps.length > 0 || workspace !== void 0 && (!hasSubjectDetails || leaving && (pane.view === "workspace" || pane.view === "browser"));
+  const hasStrip = !mossLiveCollapsed && (panelHasStrip(canBrowse, tabState.ids.length, sideChats.length, false, fileTabs.length, wsTabs.length) || customSideApp !== void 0 || pinnedApps.length > 0 || workspace !== void 0 && (!hasSubjectDetails || leaving && (pane.view === "workspace" || pane.view === "browser")));
   const activeFileApp = fileTab ? getSideApp(fileTab.app) : void 0;
   const activeFileLabel = activeFileApp && typeof activeFileApp.label === "function" ? activeFileApp.label({ tab: fileTab }) : activeFileApp?.label ?? fileTab?.displayPath;
   const customAppLabel = customSideApp ? typeof customSideApp.label === "function" ? customSideApp.label({ subject: pane.id, roster }) : customSideApp.label ?? customSideApp.id : null;
-  const viewLabel = view === "browser" ? bot ? t("{name}'s browser", { name: bot.name }) : t("Browser") : view === "side" ? t("Side chat") : fileTab ? activeFileLabel : customSideApp ? customAppLabel : view === "workspace" ? activeWsTab?.label || t("Workspace") : t("Conversation details");
+  const viewLabel = view === "moss-live" ? t("MOSS-Live voice chat") : view === "browser" ? bot ? t("{name}'s browser", { name: bot.name }) : t("Browser") : view === "side" ? t("Side chat") : fileTab ? activeFileLabel : customSideApp ? customAppLabel : view === "workspace" ? activeWsTab?.label || t("Workspace") : t("Conversation details");
   const setMode = (mode) => actions.setSideAppMode(pane.id, fileTab.key, mode);
   const openFile = (path2) => actions.openSideApp(pane.id, { v: 1, app: "reader", workspaceTag: fileTab.workspaceTag, displayPath: path2, sessionId: fileTab.sessionId });
   return (0, import_react141.createElement)(
@@ -123751,6 +123811,7 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
       ref: root,
       className: "bt-panel",
       "data-view": view,
+      "data-moss-collapsed": mossLiveCollapsed || void 0,
       "aria-label": viewLabel,
       "data-leaving": leaving || void 0,
       "aria-hidden": leaving || covered || void 0,
@@ -123758,12 +123819,12 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
       "data-instant": instant || void 0,
       "data-dragging": dragging || void 0,
       "data-overlay": overlay || void 0,
-      style: { "--bt-panel-w": `${panelWidth}px` },
+      style: { "--bt-panel-w": `${mossLiveCollapsed ? 0 : panelWidth}px` },
       onAnimationEnd: (event) => {
         if (event.target === event.currentTarget) setLanded(true);
       }
     },
-    leaving || overlay ? null : (0, import_react141.createElement)("div", { className: "bt-panel-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize panel"), onPointerDown: startResize }),
+    leaving || overlay || mossLiveCollapsed ? null : (0, import_react141.createElement)("div", { className: "bt-panel-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize panel"), onPointerDown: startResize }),
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? (0, import_react_dom24.createPortal)((0, import_react141.createElement)("div", { className: "bt-drag-shield", "aria-hidden": true }), document.body) : null,
@@ -123795,7 +123856,7 @@ function BotPanel({ pane, leaving, covered, room: room2, overlay, roster, action
       { key: "workspace", className: "bt-panel-view bt-panel-workspace", hidden: view !== "workspace" },
       workspace.render(workspace.active, view === "workspace")
     ) : null,
-    view === "workspace" ? !hasWs ? (0, import_react141.createElement)("div", { key: "workspace-empty", className: "bt-panel-view bt-panel-workspace" }) : null : view === "browser" && browserOwner ? (0, import_react141.createElement)(BrowserView, { key: `browser:${active}`, bot, ownerId: browserOwner, sessionId: pane.id, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold, browserSlot: roster.plugins?.slots?.browser }) : fileTab && typeof activeFileApp?.render === "function" ? activeFileApp.render({ tab: fileTab, mode: fileTab.mode, onMode: setMode, visible: !leaving, actions: panelActions, openFile, roster, subject: pane.id }) : customSideApp ? (0, import_react141.createElement)("div", { key: `side-app:${customSideApp.id}`, className: "bt-panel-view" }, customSideApp.render({ subject: pane.id, roster, actions: panelActions, visible: !leaving, useSessions, useSessionStatus })) : view === "side" && sideChat ? (0, import_react141.createElement)("div", { key: `side:${sideChat.id}`, className: "bt-panel-view" }, (0, import_react141.createElement)(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions })) : hasSubjectDetails || workspace === void 0 ? (0, import_react141.createElement)(
+    view === "workspace" ? !hasWs ? (0, import_react141.createElement)("div", { key: "workspace-empty", className: "bt-panel-view bt-panel-workspace" }) : null : view === "browser" && browserOwner ? (0, import_react141.createElement)(BrowserView, { key: `browser:${active}`, bot, ownerId: browserOwner, sessionId: pane.id, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold, browserSlot: roster.plugins?.slots?.browser }) : fileTab && typeof activeFileApp?.render === "function" ? activeFileApp.render({ tab: fileTab, mode: fileTab.mode, onMode: setMode, visible: !leaving, actions: panelActions, openFile, roster, subject: pane.id }) : customSideApp ? (0, import_react141.createElement)("div", { key: `side-app:${customSideApp.id}`, className: "bt-panel-view" }, customSideApp.render({ subject: pane.id, roster, actions: panelActions, visible: !leaving, useSessions, useSessionStatus, mossLivePanel })) : view === "side" && sideChat ? (0, import_react141.createElement)("div", { key: `side:${sideChat.id}`, className: "bt-panel-view" }, (0, import_react141.createElement)(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions })) : hasSubjectDetails || workspace === void 0 ? (0, import_react141.createElement)(
       "div",
       { key: `details:${subjectId}:${pane.renaming ? "rename" : ""}:${pane.tab ?? ""}`, className: "bt-panel-view" },
       (0, import_react141.createElement)(DetailsDrawer, {
@@ -124420,9 +124481,9 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
   };
   const [noticeDismissed, setNoticeDismissed] = (0, import_react144.useState)(false);
   const releaseNotesPendingHere = roster.ready === true && !roster.readOnly && rnCurrent !== null && rnPending.length > 0 && settledClaimVersion !== rnCurrent && typeof actions.claimReleaseNotes === "function";
-  const showNotice = roster.ready === true && roster.telemetryPrompt === true && !noticeDismissed && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.palette && !ui.inbox && !ui.voice && !ui.exchange && !ui.groupSearch && !ui.shortcuts && !opening && !ui.releaseNotes && !releaseNotesOpen && !releaseNotesTarget && !releaseNotesPendingHere;
+  const showNotice = roster.ready === true && roster.telemetryPrompt === true && !noticeDismissed && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.palette && !ui.inbox && !ui.voice && !ui.mossLivePanel && !ui.exchange && !ui.groupSearch && !ui.shortcuts && !opening && !ui.releaseNotes && !releaseNotesOpen && !releaseNotesTarget && !releaseNotesPendingHere;
   const [noticeOpen, noticeLeaving] = useLinger(showNotice ? "notice" : null, DIALOG_EXIT_MS2);
-  const canAutoRelease = roster.ready === true && !roster.readOnly && pageVisible && rnCurrent !== null && rnPending.length > 0 && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.inbox && !ui.palette && !ui.groupSearch && !ui.exchange && !ui.voice && !ui.shortcuts && !opening && !noticeOpen && !ui.releaseNotes && autoReleaseNotes === null && claimedVersionRef.current !== rnCurrent && typeof actions.claimReleaseNotes === "function";
+  const canAutoRelease = roster.ready === true && !roster.readOnly && pageVisible && rnCurrent !== null && rnPending.length > 0 && !settings && !ui.settings && !ui.signIn && !owner && !ui.newChat && !ui.inbox && !ui.palette && !ui.groupSearch && !ui.exchange && !ui.voice && !ui.mossLivePanel && !ui.shortcuts && !opening && !noticeOpen && !ui.releaseNotes && autoReleaseNotes === null && claimedVersionRef.current !== rnCurrent && typeof actions.claimReleaseNotes === "function";
   (0, import_react144.useEffect)(() => {
     if (!canAutoRelease) return void 0;
     const version2 = rnCurrent;
@@ -124516,7 +124577,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
       reset: `${roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id}:${pane.view}:${pane.tab ?? ""}:${pane.side ?? ""}:${pane.task?.botId ?? ""}:${pane.task?.taskId ?? ""}:${pane.fileTab ?? ""}:${workspace?.active ?? ""}`,
       onDismiss: () => actions.closePanel?.(),
       actions
-    }, (0, import_react_dom25.createPortal)((0, import_react144.createElement)(BotPanel, { pane, leaving: shown === null, covered: coversConversation(ui), room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useComputer, useBrowserTabs, useBrowserPages, useBrowserHolds, workspace, fileTabs: ui.fileTabs?.[roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id] ?? NO_TABS }), document.body)) : null,
+    }, (0, import_react_dom25.createPortal)((0, import_react144.createElement)(BotPanel, { pane, leaving: shown === null, covered: coversConversation(ui), room: layout.room, overlay: layout.panel === "overlay", roster, actions, mossLivePanel: ui.mossLivePanel, useSessions, useSessionStatus, useActivity, useWork, useComputer, useBrowserTabs, useBrowserPages, useBrowserHolds, workspace, fileTabs: ui.fileTabs?.[roster.byId[pane.id]?.id ?? roster.roomsById[pane.id]?.id ?? pane.id] ?? NO_TABS }), document.body)) : null,
     ui.newChat ? (0, import_react144.createElement)(OverlayBoundary, {
       name: "new-chat",
       reset: `${ui.newChat}:${ui.newChatSection ?? ""}`,
@@ -124553,7 +124614,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
       onDismiss: actions.closeGroupActivity,
       actions
     }, (0, import_react_dom25.createPortal)((0, import_react144.createElement)(GroupActivityDialog, { selection: groupActivity, room: activityRoom, bot: activityBot, actions, useWork, useComputer, readOnly: Boolean(roster.readOnly) }), document.body)) : null,
-    ui.voice ? (0, import_react144.createElement)(OverlayBoundary, {
+    ui.voice && !ui.mossLivePanel ? (0, import_react144.createElement)(OverlayBoundary, {
       name: "voice",
       reset: ui.voice,
       onDismiss: () => actions.closeVoice?.(),

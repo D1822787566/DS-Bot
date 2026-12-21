@@ -44,7 +44,32 @@ dev/bench.sh smoke 3096 8796 stop
 
 A change is done when `npm test`, the `--check` and `npm run lint` pass; CI runs them for changes affecting `ds-bot/` (and always on `dev`/`main`). Run the smoke test as well for changes to `index.js` or `src/host/`, and `npm run test:browser` for changes to `src/host/browser/` (it drives a real Chromium; install it once with `npx playwright-core install --only-shell chromium`). Use a free port for each bench, and stop every bench and process that you started.
 
+## Skill use
+
+Skills add workflow and evidence requirements; they do not grant authorization to change scope, access data, commit, push or deploy. Use the smallest applicable set and keep the result in the owning file.
+
+| Situation | Required skill | Minimum action |
+|---|---|---|
+| A continuing topic, scope change, pause/resume or meaningful verification | [`module-evolution`](.agents/skills/module-evolution/SKILL.md) | Start at the project-memory index; distinguish confirmation, candidate, evidence and pending items; update the decision summary and continuation point when the state changes |
+| Create, revise or implement against a development proposal | [`collaborative-development-brief`](.agents/skills/collaborative-development-brief/SKILL.md) | Read the owning decision and proposal; revise the original clause, not a second current plan; keep the four-module structure and run `check_memory.py --proposal <path>` |
+| Change or audit client UI interaction | [`ui-interaction-audit`](.agents/skills/ui-interaction-audit/SKILL.md) | Read `docs/design/ui-standard.md`; check canonical UI carriers, accessibility, narrow-window behavior and the required UI guards before calling the change complete |
+| Triage an issue | [`issue-triage`](.agents/skills/issue-triage/SKILL.md) | Follow its evidence, ownership and reproduction workflow before changing product code |
+| Record an interface demonstration GIF | [`record-browser-gif`](.agents/skills/record-browser-gif/SKILL.md) | Use it only after the interaction is implemented and verified; keep the recording separate from product acceptance evidence |
+| Ordinary question with no durable decision or state change | None | Answer directly; do not create a project-memory record |
+
+Recommended order for a state-changing task: **locate → classify confirmation and authorization → read the owning design → implement narrowly → run targeted checks → run required project checks → update decision/proposal/index together → report limitations and saved-version status**. `docs/AGENT_GOVERNANCE.md` remains the source for documentation synchronization and version order.
+
 ## Branches, pull requests and issues
+
+### Workspace workflow: main only
+
+The user has explicitly chosen a main-only workflow for this workspace:
+
+- Do not create or switch to another branch for ordinary work.
+- Do not create a worktree unless the user explicitly asks for isolation or the task is otherwise impossible without one.
+- Commit and push only after `git branch --show-current` reports `main`.
+- Never force-push. Before committing or pushing, inspect the current branch, remote divergence, worktree changes and the exact staged paths; preserve unrelated user work.
+- The generic branch/PR examples below do not override this workspace policy. If a maintainer or remote workflow requires a non-main branch, stop and ask the user before creating it.
 
 The full workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#how-we-work). The parts that an agent must follow:
 
